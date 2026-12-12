@@ -1,0 +1,15 @@
+let forward=DriveMotorControl.response(command:1,speed:0,ready:true)
+precondition(forward.engine>0 && forward.brake==0)
+let reverse=DriveMotorControl.response(command:-1,speed:0,ready:true)
+precondition(reverse.engine<0 && reverse.brake==0)
+for (command,speed) in [(-1.0,0.7),(1.0,-0.7)] {
+    let change=DriveMotorControl.response(command:command,speed:speed,ready:true)
+    precondition(change.engine==0 && change.brake>0,"Brake before changing travel direction")
+}
+let centre=DriveMotorControl.response(command:0,speed:0.8,ready:true)
+precondition(centre.engine==0 && centre.brake>0)
+let lost=DriveMotorControl.response(command:1,speed:0.8,ready:false)
+precondition(lost.engine==0 && lost.brake==4)
+let overspeed=DriveMotorControl.response(command:-0.3,speed:-0.8,ready:true)
+precondition(overspeed.engine==0 && overspeed.brake>0)
+print("Drive motor checks passed")

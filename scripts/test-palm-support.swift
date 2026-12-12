@@ -1,0 +1,23 @@
+import Foundation
+func hand(role:Int,at anchor:SIMD3<Float>,angle:Float=0,facing:Bool=true)->SpatialHandSample {
+    let rotation=simd_quatf(angle:angle,axis:SIMD3<Float>(0,0,1))
+    var joints=Array<SIMD3<Float>?>(repeating:nil,count:21)
+    joints[0]=anchor+rotation.act(SIMD3<Float>(0,0,0.035))
+    joints[5]=anchor+rotation.act(SIMD3<Float>(-0.025,0,-0.025))
+    joints[17]=anchor+rotation.act(SIMD3<Float>(0.025,0,-0.025))
+    return SpatialHandSample(identity:role,palm:anchor,index:anchor,thumb:anchor,pinchRatio:1,joints:joints,palmFacing:facing)
+}
+let object:(center:SIMD3<Float>,bottom:Float,radius:Float,height:Float)=(SIMD3<Float>(0,0.05,0),0,0.05,0.05)
+let palm=hand(role:1,at:.zero)
+precondition(PalmSupportGeometry.candidate(hands:[palm],object:object,retaining:false)?.roles==Set([1]))
+precondition(PalmSupportGeometry.candidate(hands:[hand(role:1,at:.zero,facing:false)],object:object,retaining:false)==nil)
+precondition(PalmSupportGeometry.candidate(hands:[hand(role:1,at:SIMD3<Float>(1,0,0))],object:object,retaining:false)==nil)
+precondition(PalmSupportGeometry.candidate(hands:[hand(role:1,at:.zero,angle:Float.pi/2)],object:object,retaining:false)==nil)
+let tilt=acos(Float(0.4))
+let left=hand(role:1,at:SIMD3<Float>(-0.06,0.04,0),angle:tilt)
+let right=hand(role:2,at:SIMD3<Float>(0.06,0.04,0),angle:-tilt)
+precondition(PalmSupportGeometry.candidate(hands:[left],object:object,retaining:false)==nil)
+let cup=PalmSupportGeometry.candidate(hands:[left,right],object:object,retaining:false)
+precondition(cup?.roles==Set([1,2]),"Two tilted palms under opposite sides should form a cup")
+precondition(abs(cup?.point.x ?? 100)<0.001)
+print("Palm geometry: one upturned palm, back/vertical/distant rejection and two-palm cup passed")

@@ -1,0 +1,7 @@
+precondition(abs(BimanualScale.value(initialScale:1,initialDistance:0.1,distance:0.2,edge:0.1)-2)<0.0001)
+precondition(abs(BimanualScale.value(initialScale:2,initialDistance:0.2,distance:0.1,edge:0.1)-1)<0.0001)
+precondition(BimanualScale.value(initialScale:1,initialDistance:0,distance:1,edge:0.1)==1)
+precondition(BimanualScale.value(initialScale:1,initialDistance:0.1,distance:100,edge:0.1)==4)
+precondition(BimanualScale.value(initialScale:1,initialDistance:0.1,distance:100,edge:1)==1.5)
+precondition(BimanualScale.value(initialScale:1,initialDistance:0.1,distance:0,edge:0.1)>=0.2999)
+print("Bimanual proportional scaling, shrink and physical size limits passed")

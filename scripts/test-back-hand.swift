@@ -1,0 +1,18 @@
+var gate=BackHandTapGate()
+precondition(!gate.update(valid:true,inside:true,time:0))
+precondition(!gate.update(valid:true,inside:true,time:0.2),"Initial overlap cannot invoke menu")
+precondition(!gate.update(valid:true,inside:false,time:0.3))
+precondition(!gate.update(valid:true,inside:true,time:0.4))
+for step in 1...19 {
+    precondition(!gate.update(valid:true,inside:true,time:0.4+Double(step)*0.1),"Must wait a full two seconds")
+}
+precondition(gate.progress(at:2.3)>0.94)
+precondition(gate.update(valid:true,inside:true,time:2.41))
+precondition(!gate.update(valid:true,inside:true,time:2.5),"Held contact fires once")
+precondition(!gate.update(valid:false,inside:true,time:2.6))
+precondition(!gate.update(valid:true,inside:true,time:4),"Loss requires rearming outside")
+precondition(!gate.update(valid:true,inside:false,time:4.1))
+precondition(!gate.update(valid:true,inside:true,time:4.2))
+precondition(!gate.update(valid:true,inside:true,time:4.6),"Gap resets progress")
+precondition(gate.progress(at:4.6)==0)
+print("Two-second menu: no early activation, one fire, missing-hand and gap reset checks passed")

@@ -1,0 +1,6 @@
+let patch:[Float]=[0.50,0.51,0.49,0.50,0.52,0.51,0.50]+Array(repeating:1.1,count:18)
+precondition(abs(HandDepthCluster.foreground(patch)!-0.50)<0.03,"Palm foreground must survive background majority")
+precondition(HandDepthCluster.foreground([0.2,0.3,0.4,0.5,0.6,0.7,0.8])==nil,"Unstable edge must not invent hand depth")
+precondition(HandDepthCluster.foreground(Array(repeating:Float.nan,count:10))==nil)
+precondition(HandDepthCluster.foreground([0.19,0.2]+Array(repeating:0.65,count:20))==0.65,"Isolated near noise must not replace coherent depth")
+print("Hand depth foreground cluster checks passed")
