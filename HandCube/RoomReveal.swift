@@ -7,18 +7,39 @@ import simd
 final class RoomReveal {
     private var clearSince:TimeInterval?
     private var lastFrame:TimeInterval = -1
-    private var lastPosition:SIMD3<Float>?
-    private var previousTime:TimeInterval?
+    private var closeObstacle=false
+    private let enter:Float=0.50
+    private let leave:Float=0.58
     private(set) var showing=true
     private(set) var reason="Осмотри свободное пространство"
     private let context=CIContext(options:[.cacheIntermediates:false])
     func reset() {
-        clearSince=nil;lastFrame = -1;previousTime=nil;lastPosition=nil;showing=true
+        clearSince=nil;lastFrame = -1;closeObstacle=false;showing=true
         reason="Осмотри свободное пространство"
     }
     private func reveal(_ text:String) {
         reason=text;clearSince=nil;showing=true
     }
+    // Euclidean distance to the finite wall polygon, including its edges.
+    private func wallDistance(_ local:SIMD4<Float>,_ plane:ARPlaneAnchor)->Float {
+        let points=plane.geometry.boundaryVertices
+        guard points.count>=3,let last=points.last else { return .infinity }
+        let q=SIMD2<Float>(local.x,local.z)
+        var a=SIMD2<Float>(last.x,last.z)
+        var inside=false
+        var best=Float.greatestFiniteMagnitude
+        for v in points {
+            let b=SIMD2<Float>(v.x,v.z), edge=b-a
+            let t=min(1,max(0,simd_dot(q-a,edge)/max(0.0000001,simd_length_squared(edge))))
+            best=min(best,simd_distance(q,a+edge*t))
+            if (a.y>q.y) != (b.y>q.y), q.x<a.x+(q.y-a.y)*edge.x/edge.y {
+                inside.toggle()
+            }
+            a=b
+        }
+        return inside ? abs(local.y) : hypot(local.y,best)
+    }
+
     func evaluate(_ frame:ARFrame?,tracking:Bool,now:TimeInterval) {
         guard let frame,now-frame.timestamp<0.20,tracking,case .normal=frame.camera.trackingState else {
             reveal("Остановись · нет надёжного трекинга");return
@@ -27,24 +48,14 @@ final class RoomReveal {
         lastFrame=frame.timestamp
         let t=frame.camera.transform.columns.3
         let eye=SIMD3<Float>(t.x,t.y,t.z)
-        defer { previousTime=frame.timestamp;lastPosition=eye }
-        var limit:Float=showing ? 1.05 : 0.80
-        if let lastPosition,let previousTime {
-            let speed=simd_distance(lastPosition,eye)/Float(max(0.01,frame.timestamp-previousTime))
-            limit+=min(0.45,speed*0.30)
-        }
+        // Only a real proximity event arms the wider release threshold.
+        let limit=closeObstacle ? leave : enter
         // Previously mapped walls may still be beside the viewer after a turn.
         for case let p as ARPlaneAnchor in frame.anchors where p.alignment == .vertical {
             let local=simd_inverse(p.transform)*SIMD4<Float>(eye,1)
-            guard abs(local.y)<limit else { continue }
-            var low=SIMD2<Float>(repeating:Float.greatestFiniteMagnitude)
-            var high = -low
-            for v in p.geometry.boundaryVertices {
-                let point=SIMD2<Float>(v.x,v.z)
-                low=simd_min(low,point);high=simd_max(high,point)
-            }
-            let q=SIMD2<Float>(local.x,local.z)
-            if low.x<=high.x && simd_distance(q,simd_clamp(q,low,high))<0.36 {
+            guard abs(local.y)<=limit else { continue }
+            if wallDistance(local,p)<=limit {
+                closeObstacle=true
                 reveal("Рядом стена · остановись");return
             }
         }
@@ -73,17 +84,17 @@ final class RoomReveal {
                         let z=distances[x]
                         guard z.isFinite,z>0,confidence[x]>=1 else { continue }
                         valid+=1
-                        if z<limit { close+=1 }
+                        if z<=limit { close+=1 }
                     }
                 }
-                if close>=max(3,count/6) { reveal("Препятствие рядом · остановись");return }
+                if close>=max(3,count/6) { closeObstacle=true;reveal("Препятствие рядом · остановись");return }
                 if (3...8).contains(i),(2...5).contains(j),valid*4<count { reveal("Не видна глубина впереди");return }
                 usable+=valid;total+=count
             }
         }
         guard usable*2>=total else { reveal("Недостаточно данных LiDAR");return }
         if clearSince==nil { clearSince=frame.timestamp }
-        if frame.timestamp-(clearSince ?? frame.timestamp)>0.7 { showing=false }
+        if frame.timestamp-(clearSince ?? frame.timestamp)>=0.35 { showing=false;closeObstacle=false }
     }
 
     func camera(_ frame:ARFrame,portrait:Bool)->UIImage? {
@@ -112,7 +123,12 @@ extension StudioSession {
         }
         guard normalTracking,let camera=arView.pointOfView else { return }
         if nightVision { setNightVision(false) }
-        let node=LandscapeBuilder().build(choice)
+        guard let node=Panorama.make(choice) else {
+            let message=UIAlertController(title:"Панорама недоступна",message:"Оставляем камеру включённой.",preferredStyle:.alert)
+            message.addAction(UIAlertAction(title:"ОК",style:.default))
+            present(message,animated:true)
+            return
+        }
         node.isHidden=true
         node.simdPosition=camera.simdWorldPosition
         let forward=camera.simdWorldOrientation.act(SIMD3<Float>(0,0,-1))
@@ -130,6 +146,8 @@ extension StudioSession {
         let now=CACurrentMediaTime()
         reveal.evaluate(frame,tracking:normalTracking,now:now)
         let visible=reveal.showing
+        // Rotation changes the view. Translation cannot move a 360 photo.
+        if let camera=arView.pointOfView { worldNode.simdPosition=camera.simdWorldPosition }
         worldNode.isHidden=visible
         game.room.immersed = !visible
         var picture:UIImage?

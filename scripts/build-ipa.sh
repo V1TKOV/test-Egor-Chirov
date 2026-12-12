@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 command -v xcodebuild >/dev/null || { echo 'Requires macOS and Xcode'; exit 1; }
 command -v xcodegen >/dev/null || { echo 'Install XcodeGen: brew install xcodegen'; exit 1; }
 mkdir -p build
+python3 scripts/panoramas.py
 cat HandCube/ThrowEstimator.swift scripts/test-throw-estimator.swift > build/ThrowEstimatorChecks.swift
 xcrun --sdk macosx swift build/ThrowEstimatorChecks.swift
 cat HandCube/BimanualScale.swift scripts/test-bimanual-scale.swift > build/BimanualScaleChecks.swift
@@ -50,6 +51,9 @@ xcodebuild -project HandCube.xcodeproj -scheme HandCube -configuration Release \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
 APP="build/DerivedData/Build/Products/Release-iphoneos/HandCube.app"
 test -x "$APP/HandCube"
+for photo in misty_pines lakeside_sunrise lago_disola; do
+  test -s "$APP/pano_${photo}.jpg"
+done
 file "$APP/HandCube"
 lipo "$APP/HandCube" -verify_arch arm64
 plutil -lint "$APP/Info.plist"

@@ -5,9 +5,9 @@ enum StudioRoute: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var info: (String, String, String) {
         switch self {
-        case .forest: return ("Лес","Сосны и светлячки","tree.fill")
-        case .lake: return ("Озеро","Закат на воде","water.waves")
-        case .winter: return ("Альпы","Снег и вершины","mountain.2.fill")
+        case .forest: return ("Лес","Туманные сосны","tree.fill")
+        case .lake: return ("Озеро","Рассвет на воде","water.waves")
+        case .winter: return ("Альпы","Лаго-д’Изола","mountain.2.fill")
         case .home: return ("Пространство", "Все инструменты", "viewfinder")
         case .draw: return ("Рисование", "Щипок в воздухе", "scribble.variable")
         case .game: return ("Песочница", "Физика предметов", "cube.transparent.fill")
