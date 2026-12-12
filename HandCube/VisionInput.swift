@@ -7,7 +7,7 @@ import simd
 
 extension StudioSession {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        guard running else { return }
+        guard running,!wasRevealed else { return }
         game.room.setFrame(frame)
         guard frame.timestamp-lastVisionTime>=0.05 else { return };lastVisionTime=frame.timestamp
         let detectFeet=frameCounter % 3 == 0 && workspace.page=="game" && workspace.footTracking && normalTracking && !media.hasOpenPanels && !deletingObjects
@@ -78,7 +78,7 @@ extension StudioSession {
             } catch { /* Missing hand never synthesizes a click or a throw. */ }
             let sample = result,footSamples=feet
             DispatchQueue.main.async {
-                guard self.running, self.normalTracking, self.sessionMessage == nil, CACurrentMediaTime() - timestamp < 0.25 else { return }
+                guard self.running,!self.wasRevealed, self.normalTracking, self.sessionMessage == nil, CACurrentMediaTime() - timestamp < 0.25 else { return }
                 self.updateHands(sample,time:timestamp,frame:frame)
                 if detectFeet,self.workspace.page=="game",self.quickMenu==nil,!self.media.hasOpenPanels,!self.deletingObjects {
                     self.footGame.update(footSamples,time:timestamp)

@@ -105,7 +105,7 @@ extension StudioSession {
                        y: (local.y - rect.minY) / rect.height * arView.bounds.height)
     }
     @objc func tapScene(_ gesture: UITapGestureRecognizer) {
-        guard !cleanFrame,normalTracking, let point = scenePoint(for: gesture) else { return }
+        guard !wasRevealed,!cleanFrame,normalTracking, let point = scenePoint(for: gesture) else { return }
         if let hit=combinedWindowHit(at:point),let id=hit.1,id.hasPrefix("quick") { activate(id) }
         else if let hit=combinedWindowHit(at:point),let id=hit.1,id.hasPrefix("media:") { activate(id) }
         else if anchor == nil { bringCloser() }

@@ -1,10 +1,13 @@
 import SwiftUI
 
 enum StudioRoute: String, CaseIterable, Identifiable {
-    case home, draw, game, defense, remoteCar, helicopter, nightVision, youtube, spotify, controller
+    case home, forest, lake, winter, draw, game, defense, remoteCar, helicopter, nightVision, youtube, spotify, controller
     var id: String { rawValue }
     var info: (String, String, String) {
         switch self {
+        case .forest: return ("Лес","Сосны и светлячки","tree.fill")
+        case .lake: return ("Озеро","Закат на воде","water.waves")
+        case .winter: return ("Альпы","Снег и вершины","mountain.2.fill")
         case .home: return ("Пространство", "Все инструменты", "viewfinder")
         case .draw: return ("Рисование", "Щипок в воздухе", "scribble.variable")
         case .game: return ("Песочница", "Физика предметов", "cube.transparent.fill")
@@ -81,6 +84,9 @@ struct StudioHome: View {
                     }.padding(10).background(LinearGradient(colors:[Color(red:0.19,green:0.15,blue:0.31),panel],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:28))
                 }
                 group("Быстрый запуск",[.draw,.game,.defense,.nightVision])
+                group("Окружение · LiDAR",[.forest,.lake,.winter])
+                Text("Смотри вокруг с места. При приближении к препятствию вернётся камера. Стекло и предметы вне поля зрения могут остаться незамеченными.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 group("Пульт B",[.remoteCar,.helicopter])
                 group("Медиа",[.youtube,.spotify])
                 Text("Щипок открывает меню в комнате. Для чистого кадра нажми значок видоискателя. Двойное касание вернёт управление.")

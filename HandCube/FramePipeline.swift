@@ -51,6 +51,12 @@ extension StudioSession {
         }
         if menuHidden && workspace.page == "game" && normalTracking { setStatus(game.holding ? game.status : handGame.summary) }
         consumeRoute()
+        if updateSurroundings() {
+            pauseFlight()
+            car.stop()
+            defense.update(time:CACurrentMediaTime(),paused:true)
+            return
+        }
         if cleanFrame { beam.isHidden=true;dot.isHidden=true;quickMenu?.node.isHidden=true }
         updateActivities()
         renderEyes()

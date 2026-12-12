@@ -25,17 +25,18 @@ final class RoomCollisionWorld {
     private var nightNodes:[UUID:SCNNode]=[:]
     var nightMode=false { didSet { if oldValue != nightMode { updateAppearance() } } }
     var poseReliable=true { didSet { if oldValue != poseReliable { nodes.values.forEach{$0.isHidden = nightMode && !poseReliable} } } }
+    var immersed=false { didSet { if oldValue != immersed { updateAppearance() } } }
     var showGrid=true { didSet { if oldValue != showGrid { updateAppearance() } } }
     private func appearance(id:UUID,node:SCNNode) {
         node.isHidden=nightMode && !poseReliable
         node.geometry?.firstMaterial?.colorBufferWriteMask=[]
-        node.geometry?.firstMaterial?.writesToDepthBuffer = !nightMode
+        node.geometry?.firstMaterial?.writesToDepthBuffer = !nightMode && !immersed
         if nightMode,nightNodes[id]==nil,let geometry=node.geometry,
            let surface=NightSurface.node(geometry:geometry,transform:node.simdTransform,viewerY:currentFrame?.camera.transform.columns.3.y ?? 0) {
             node.addChildNode(surface);nightNodes[id]=surface
         }
         nightNodes[id]?.isHidden = !nightMode
-        grids[id]?.isHidden = !showGrid || nightMode
+        grids[id]?.isHidden = !showGrid || nightMode || immersed
     }
     private func updateAppearance() { for (id,node) in nodes { appearance(id:id,node:node) } }
     var usesMesh = false

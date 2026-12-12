@@ -30,6 +30,12 @@ struct HandPose {
 final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegate {
     var singleView=false
     var pendingRoute:StudioRoute?
+    var worldNode:SCNNode?
+    var landscape:Landscape?
+    let reveal=RoomReveal()
+    var wasRevealed=false
+    let realViews=[UIImageView(),UIImageView()]
+    let revealLabels=[UILabel(),UILabel()]
     let toolbar=UIStackView()
     let notice=UILabel()
     var recovery:UITapGestureRecognizer?
@@ -56,6 +62,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
     let liveDepth=LiveDepthView()
     let depthLabels=[UILabel(),UILabel()]
     func setNightVision(_ enabled:Bool) {
+        if enabled && worldNode != nil { selectLandscape(nil) }
         if nightBackdrop.geometry==nil {
             let plane=SCNPlane(width:100,height:100),ink=SCNMaterial()
             ink.lightingModel = .constant;ink.diffuse.contents=UIColor.black
@@ -283,6 +290,17 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
             flightHUD.numberOfLines = 4; flightHUD.textAlignment = .center; flightHUD.isHidden = true
             eyeImages[i].addSubview(flightHUD)
             eyeImages[i].addSubview(palmProgress[i])
+            let live=realViews[i], warning=revealLabels[i]
+            live.backgroundColor = .black
+            live.contentMode = .scaleAspectFit
+            live.isHidden=true
+            warning.textColor = .white
+            warning.font = .systemFont(ofSize:14,weight:.bold)
+            warning.textAlignment = .center
+            warning.numberOfLines=2
+            Orbit.hud(warning)
+            live.addSubview(warning)
+            eyeContainers[i].addSubview(live)
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapScene(_:)))
             eyeContainers[i].addGestureRecognizer(tap)
         }
@@ -317,7 +335,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         arView.frame = view.bounds
         eyeCover.frame = view.bounds
         let top=view.safeAreaInsets.top+8
-        toolbar.frame=CGRect(x:view.bounds.midX-106,y:top,width:212,height:48)
+        toolbar.frame=CGRect(x:view.bounds.midX-130,y:top,width:260,height:48)
         let w=min(370,view.safeAreaLayoutGuide.layoutFrame.width-24)
         notice.frame=CGRect(x:view.bounds.midX-w/2,y:view.bounds.height-view.safeAreaInsets.bottom-88,width:w,height:68)
         for i in 0..<2 {
@@ -409,6 +427,8 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         link.preferredFramesPerSecond=30;link.add(to:.main,forMode:.common);timer=link
     }
     @objc func background() {
+        reveal.reset();worldNode?.isHidden=true
+        realViews.forEach { $0.image=nil }
         pauseFlight(); helicopterRemote.stop()
         media.pauseAll()
         car?.stop()
@@ -437,6 +457,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         setStatus("Сделай щипок, чтобы вернуть окно")
     }
     @objc func resetTracking() {
+        selectLandscape(nil)
         if remoteDriving { pendingRoute = .remoteCar }
         if workspace.page == "helicopter" { pendingRoute = .helicopter }
         helicopterRemote.pause(); helicopter.remove()

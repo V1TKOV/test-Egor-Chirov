@@ -113,6 +113,10 @@ extension StudioSession {
             updateDisplayControls()
         case "driveResume":
             if driving { helicopterRemote.pause();menuHidden=true;panel?.isHidden=true }
+        case "forest": selectLandscape(.forest)
+        case "lake": selectLandscape(.lake)
+        case "winter": selectLandscape(.winter)
+        case "camera": selectLandscape(nil)
         case "nightVision": setNightVision(!nightVision)
         case "gameFeet": workspace.footTracking.toggle()
         case "gameGrid": game.room.showGrid.toggle();workspace.gridVisible=game.room.showGrid

@@ -27,7 +27,8 @@ final class Workspace {
         case "home":
             return [[("game","Песочница"),("draw","Рисование"),("defense","Защита комнаты")],
                     [("remoteCar","Машинка"),("helicopter","Вертолёт"),("nightVision",nightVision ? "Камера" : "LiDAR")],
-                    [("youtube","YouTube"),("spotify","Spotify")]]
+                    [("youtube","YouTube"),("spotify","Spotify")],
+                    [("forest","Лес"),("lake","Озеро"),("winter","Альпы"),("camera","Камера")]]
         case "game":
             return [[("gameSpawn","Куб"),("gameSphere","Шар"),("gameStar","Звезда")],
                     [("gameDumbbell","Гантель"),("gameRing","Кольцо"),("gameHide","Скрыть палитру")],

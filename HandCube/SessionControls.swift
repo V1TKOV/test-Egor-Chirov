@@ -21,6 +21,17 @@ extension StudioSession {
             b.addTarget(self,action:selector,for:.touchUpInside)
             toolbar.addArrangedSubview(b)
         }
+        let worlds=UIButton(type:.system)
+        worlds.setImage(UIImage(systemName:"mountain.2.fill"),for:.normal)
+        worlds.accessibilityLabel="Окружение"
+        worlds.tintColor=Orbit.lilac
+        worlds.showsMenuAsPrimaryAction=true
+        let camera=UIAction(title:"Вернуть камеру",image:UIImage(systemName:"camera")) { [weak self] _ in self?.selectLandscape(nil) }
+        let choices=Landscape.allCases.map { choice in
+            UIAction(title:choice.rawValue,image:UIImage(systemName:choice.icon)) { [weak self] _ in self?.selectLandscape(choice) }
+        }
+        worlds.menu=UIMenu(title:"Оставайся на месте · LiDAR не видит всё вокруг",children:[camera]+choices)
+        toolbar.addArrangedSubview(worlds)
         view.addSubview(toolbar)
         Orbit.hud(notice)
         notice.numberOfLines=3
@@ -38,7 +49,7 @@ extension StudioSession {
     }
 
     func updateDisplayControls() {
-        guard toolbar.arrangedSubviews.count==4,let b=toolbar.arrangedSubviews[2] as? UIButton else { return }
+        guard toolbar.arrangedSubviews.count==5,let b=toolbar.arrangedSubviews[2] as? UIButton else { return }
         b.setImage(UIImage(systemName:singleView ? "visionpro" : "iphone") ?? UIImage(systemName:"rectangle.split.2x1"),for:.normal)
         b.accessibilityLabel=singleView ? "Включить VR" : "Включить AR"
     }
@@ -52,6 +63,7 @@ extension StudioSession {
     }
 
     @objc func showTools() {
+        if wasRevealed { selectLandscape(nil) }
         guard normalTracking else { return }
         closeQuickMenu()
         pauseFlight()
@@ -90,6 +102,9 @@ extension StudioSession {
         pendingRoute=nil
         switch route {
         case .home: break
+        case .forest: selectLandscape(.forest)
+        case .lake: selectLandscape(.lake)
+        case .winter: selectLandscape(.winter)
         case .nightVision: setNightVision(true)
         case .youtube,.spotify:
             let kind:MediaKind=route == .youtube ? .youtube : .spotify
