@@ -178,7 +178,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         view.addSubview(arView)
         selectionFeedback.prepare()
         actionFeedback.prepare()
-        workspace = Workspace(host: view, below: arView)
+        workspace = Workspace()
         game = CubeGame(scene: arView.scene)
         drawing=SpatialDrawing(scene:arView.scene)
         drawing.onChange={ [weak self] in

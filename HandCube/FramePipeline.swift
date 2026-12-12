@@ -67,6 +67,7 @@ extension StudioSession {
             let hud = helicopterHUD[i]
             hud.isHidden = cleanFrame || (workspace.page != "helicopter" && !remoteDriving)
             hud.frame = CGRect(x: 6, y: max(8, eyeImages[i].bounds.height - 94), width: max(0, eyeImages[i].bounds.width - 12), height: 86)
+            if hud.isHidden { continue }
             if remoteDriving {
                 let state = !normalTracking ? "Пауза · восстанавливаю AR" : (!helicopterRemote.connected ? "Подключи пульт B в Bluetooth" : (!menuHidden || quickMenu != nil ? "Пауза · меню" : (carParkingBrake ? "Ручник включён · C — снять" : car.status)))
                 hud.text = "Пульт B · \(state)\nСтик ← → руль · верхний/A газ · нижний/B тормоз/назад\nC — ручник · D — на старт · " + String(format: "%.1f м/с", car.speed)
@@ -78,9 +79,7 @@ extension StudioSession {
         }
         quickMenu?.node.isHidden = !normalTracking
         if quickMenu != nil && normalTracking { setStatus("Мини-меню • выбирай лучом и щипком\nУбери ладонь — оно останется на месте") }
-        if anchor == nil && normalTracking && quickMenu == nil {
-            setStatus("Соедини большой и указательный пальцы, чтобы открыть панель")
-        }
+
         if remoteDriving, workspace.page == "drive" {
             helicopterRemote.start()
             let ready = normalTracking && driving && menuHidden && quickMenu == nil && !media.hasOpenPanels

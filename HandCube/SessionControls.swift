@@ -66,6 +66,8 @@ extension StudioSession {
         toolbar.isHidden=cleanFrame
         if cleanFrame {
             hiddenBeforeCapture=menuHidden
+            dragging=false;resizing=false;mediaDragging=nil;mediaResizing=nil
+            hovered=nil;media.hover(nil);textureKey=""
             closeQuickMenu()
             menuHidden=true
             panel?.isHidden=true
@@ -76,6 +78,7 @@ extension StudioSession {
             menuHidden=hiddenBeforeCapture
             panel?.isHidden=menuHidden || !normalTracking
             clearHand()
+            refreshPanel()
         }
         for overlay in skeletonViews { overlay.isHidden=cleanFrame }
         palmProgress.forEach { $0.isHidden=true }

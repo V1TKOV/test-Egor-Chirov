@@ -105,7 +105,7 @@ extension StudioSession {
             let kind:CubeGame.Kind=control=="gameStar" ? .star : (control=="gameRing" ? .ring : .dumbbell)
             if game.spawn(headPose:arView.session.currentFrame?.camera.transform,kind:kind,lateralOffset:0.30) { showGamePalette() }
         case "remoteCar":
-            handGame.clear(); drawing.suspend()
+            handGame.clear(); drawing.suspend(); media.releaseForGame()
             workspace.activate("drive"); remoteDriving=true; carParkingBrake=false
             helicopterRemote.start(); helicopterRemote.pause(); becomeFirstResponder()
             driving=car.spawn(headPose:arView.session.currentFrame?.camera.transform,allowVirtualCourse:true)
