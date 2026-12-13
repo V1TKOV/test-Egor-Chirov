@@ -14,12 +14,13 @@ final class AssemblyGrip {
     var pair:Point?
     var filteredPair:Point?
     var lastGood:TimeInterval=0
+    var joinUntil:TimeInterval=0
     var selecting=false
     var message=""
     var messageUntil:TimeInterval=0
     func reset() {
         base=[];pair=nil;filteredPair=nil;orientation=nil;filtered=nil
-        selecting=false;lastGood=0;message=""
+        selecting=false;lastGood=0;joinUntil=0;message=""
     }
     func note(_ text:String) {
         message=text;messageUntil=CACurrentMediaTime()+1.4
@@ -86,7 +87,7 @@ extension StudioSession {
         let modifier=l==true && left != nil && w.armed.contains(1)
         if w.owner != nil {
             if r==false || time-g.lastGood>0.24 {
-                w.owner=nil;g.base=[];g.pair=nil
+                w.owner=nil;g.base=[];g.pair=nil;g.joinUntil=0
                 if r != false { w.armed.remove(2) }
                 return
             }
@@ -95,7 +96,9 @@ extension StudioSession {
             let p=a.root.simdConvertPosition((sample.index+sample.thumb)*0.5,from:nil)
             guard simd_distance(p,g.current)<0.20 else { return }
             g.lastGood=time
-            let join=modifier && w.armed.remove(1) != nil
+            if l==false { g.joinUntil=0 }
+            if modifier && w.armed.remove(1) != nil { g.joinUntil=time+0.15 }
+            let join=l==true && time<g.joinUntil
             g.move(a,right:sample,left:l==true ? left?.spatial : nil,join:join)
             return
         }

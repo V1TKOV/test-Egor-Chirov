@@ -57,7 +57,14 @@ extension StudioSession {
         let drop=camera.simdWorldPosition.y-t.y
         guard drop>0.15,result.worldTransform.columns.1.y>0.9 else { target.clear();return }
         let plane=result.anchor as? ARPlaneAnchor
-        let isFloor=plane?.classification == .floor || ((plane==nil || plane?.classification == ARPlaneAnchor.Classification.none) && drop>1.12)
+        let isFloor:Bool
+        if let plane {
+            switch plane.classification {
+            case .floor: isFloor=true
+            case .none(_): isFloor=drop>1.12
+            default: isFloor=false
+            }
+        } else { isFloor=drop>1.12 }
         let lift:Float=isFloor ? 1.25 : 0.50
         let base=SIMD3<Float>(t.x,t.y+0.009,t.z)
         if tapped,target.ready,target.touch,simd_distance(base,target.marker.simdPosition)<0.16 {
