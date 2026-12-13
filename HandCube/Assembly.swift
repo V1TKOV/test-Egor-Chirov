@@ -59,9 +59,12 @@ final class Assembly {
     }
     static func load(_ url:URL?) throws -> Assembly {
         let scene:SCNScene
-        if let url {
+        if let file=url {
+            let url=try ModelShelf.resolve(file)
             if url.pathExtension.lowercased()=="obj" {
-                scene=SCNScene(mdlAsset:MDLAsset(url:url))
+                let asset=MDLAsset(url:url)
+                asset.loadTextures()
+                scene=SCNScene(mdlAsset:asset)
             } else {
                 scene=try SCNScene(url:url,options:[.checkConsistency:true,.overrideAssetURLs:true])
             }

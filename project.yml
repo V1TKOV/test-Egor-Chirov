@@ -1,4 +1,8 @@
 name: HandCube
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.21
 options:
   bundleIdPrefix: dev.v1tkov
   deploymentTarget:
@@ -28,6 +32,7 @@ targets:
         SUPPORTS_MACCATALYST: false
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: false
     dependencies:
+    - package: ZIPFoundation
     - sdk: UIKit.framework
     - sdk: GameController.framework
     - sdk: AVFoundation.framework

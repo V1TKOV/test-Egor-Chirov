@@ -91,7 +91,7 @@ struct StudioHome: View {
                     HStack {
                         Label("Мои модели",systemImage:"folder.fill").foregroundStyle(lime)
                         Spacer()
-                        Text("Импорт USDZ и OBJ").font(.footnote)
+                        Text("USDZ · OBJ · ZIP").font(.footnote)
                         Image(systemName:"chevron.right")
                     }.padding().background(panel,in:RoundedRectangle(cornerRadius:18))
                 }.sheet(isPresented:$library){ ModelLibrary() }

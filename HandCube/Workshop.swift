@@ -34,7 +34,7 @@ final class Workshop {
             ui.toolRows=[[("cancelPlace","Отменить установку")]]
         } else if shelf || assembly==nil {
             ui.toolHint=loading ? "Открываю модель…" : (message.isEmpty ? "Импорт на старте  ·  Мои модели" : message)
-            let names=["Демо · Спутник"]+files.map{$0.lastPathComponent}
+            let names=["Демо · Спутник"]+files.map{ModelShelf.name($0)}
             offset=min(offset,((names.count-1)/3)*3)
             var rows=[[Workspace.Entry]]()
             for i in offset..<min(offset+3,names.count) {
