@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 enum ModelShelf {
     static let directory = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("Models",isDirectory:true)
     static let formats = ["usdz","obj"]
+    static func layout(for file:URL?)->URL {
+        let name=file?.lastPathComponent ?? "satellite"
+        return directory.appendingPathComponent(name+".layout")
+    }
     static var files:[URL] {
         ((try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)) ?? [])
             .filter { formats.contains($0.pathExtension.lowercased()) }
@@ -55,7 +59,7 @@ struct ModelLibrary:View {
                 }
                 Section("Как работать") {
                     Text("Закрой список и открой «Мастерскую». Выбери модель лучом и щипком. В режиме «Набор» каждый щипок добавляет деталь или снимает выделение.")
-                    Text("Включи «Двигать», зажми пальцы вне панели и веди рукой. Для масштаба зажми обе руки и разведи их. Оригинал остаётся в библиотеке, правки действуют до выхода из сеанса или замены модели.")
+                    Text("Включи «Двигать», зажми пальцы вне панели и веди рукой. Для масштаба зажми обе руки и разведи их. Оригинал остаётся в библиотеке, кнопка «Сохранить» запоминает сборку для следующего открытия.")
                 }
             }.navigationTitle("Мои модели")
             .toolbar { Button("Готово"){ dismiss() } }
@@ -65,7 +69,7 @@ struct ModelLibrary:View {
             .alert("Не удалось обработать файл",isPresented:$failed){ Button("OK"){} }
             .confirmationDialog("Удалить копию из приложения?",isPresented:Binding(get:{removal != nil},set:{if !$0 { removal=nil }}),titleVisibility:.visible) {
                 Button("Удалить",role:.destructive) {
-                    if let removal { do { try FileManager.default.removeItem(at:removal);files=ModelShelf.files } catch { failed=true } }
+                    if let removal { do { try FileManager.default.removeItem(at:removal);try? FileManager.default.removeItem(at:ModelShelf.layout(for:removal));files=ModelShelf.files } catch { failed=true } }
                 }
             }
         }.tint(.mint)

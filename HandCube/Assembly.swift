@@ -11,6 +11,20 @@ final class Assembly {
     let root=SCNNode()
     var parts=[SCNNode]()
     private var materials=[[SCNMaterial]]()
+    private var source:URL?
+    func saveLayout() throws {
+        let rows=snapshot.map { m in [m.columns.0,m.columns.1,m.columns.2,m.columns.3] }
+        let data=try JSONEncoder().encode(rows)
+        try FileManager.default.createDirectory(at:ModelShelf.directory,withIntermediateDirectories:true)
+        try data.write(to:ModelShelf.layout(for:source),options:.atomic)
+    }
+    private func loadLayout(_ url:URL?) {
+        source=url
+        guard let data=try? Data(contentsOf:ModelShelf.layout(for:url)),
+              let rows=try? JSONDecoder().decode([[SIMD4<Float>]].self,from:data),
+              rows.count==parts.count,rows.allSatisfy({$0.count==4}) else { return }
+        restore(rows.map{ Matrix(columns:($0[0],$0[1],$0[2],$0[3])) })
+    }
     private var original=[Matrix]()
     private var history=[[Matrix]]()
     var selected=Set<Int>()
@@ -91,6 +105,7 @@ final class Assembly {
             part.childNodes[0].simdTransform=simd_float4x4(diagonal:[factor,factor,factor,1])*part.childNodes[0].simdTransform
         }
         result.original=result.snapshot
+        result.loadLayout(url)
         result.selected=Set(result.parts.indices)
         result.highlight()
         return result
@@ -102,7 +117,7 @@ final class Assembly {
     func hit(_ origin:Point,_ direction:Point)->(Int,Point)? {
         let start=root.simdConvertPosition(origin,from:nil)
         let end=root.simdConvertPosition(origin+direction*12,from:nil)
-        guard let h=root.hitTestWithSegment(from:SCNVector3(start),to:SCNVector3(end),options:[.searchMode:SCNHitTestSearchMode.closest.rawValue,.backFaceCulling:false]).first,
+        guard let h=root.hitTestWithSegment(from:SCNVector3(start),to:SCNVector3(end),options:[SCNHitTestOption.searchMode.rawValue:SCNHitTestSearchMode.closest.rawValue,SCNHitTestOption.backFaceCulling.rawValue:false]).first,
               let index=parts.firstIndex(where:{$0 === h.node.parent}) else { return nil }
         return (index,Point(h.worldCoordinates))
     }

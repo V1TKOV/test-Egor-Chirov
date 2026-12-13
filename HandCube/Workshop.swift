@@ -8,7 +8,7 @@ final class Workshop {
     var shelf=true,loading=false
     var files:[URL]=[]
     var offset=0
-    var message=""
+    var message="",feedback=""
     var job=UUID()
     var active:[Int:PinchState]=[:]
     var armed=Set<Int>()
@@ -32,7 +32,7 @@ final class Workshop {
             }
             var nav:[Workspace.Entry]=[]
             if offset>0 { nav.append(("prevShelf","← Назад")) }
-            if assembly != nil { nav.append(("resumeParts","К сборке")) }
+            if assembly != nil { nav.append(("resumeParts","К сборке"));nav.append(("centerPart","Ко мне")) }
             if offset+3<names.count { nav.append(("nextShelf","Далее →")) }
             if !nav.isEmpty { rows.append(nav) }
             ui.toolRows=rows
@@ -40,11 +40,12 @@ final class Workshop {
             ui.toolFlags=[a.tool]
             if a.multi { ui.toolFlags.insert("multi") }
             ui.toolHint=a.label+"  ·  "+(a.tool=="pick" ? "Щипок по детали" : "Два щипка — масштаб")
+            if !feedback.isEmpty { ui.toolHint=feedback }
             ui.toolRows=[
                 [("pick","Выбор"),("multi","Набор"),("shift","Двигать"),("spin","Вращать")],
                 [("all","Все"),("none","Снять"),("smaller","−"),("bigger","+")],
-                [("choosePart","№\(a.cursor+1)  "+String((a.parts[a.cursor].name ?? "").prefix(16))),("nextPart","Следующая →")],
-                [("undoPart","Отмена"),("resetParts","Собрать"),("centerPart","Ко мне"),("shelf","Модели")]]
+                [("choosePart","№\(a.cursor+1)  "+String((a.parts[a.cursor].name ?? "").prefix(10))),("nextPart","Далее →"),("inPart","Ближе"),("outPart","Дальше")],
+                [("undoPart","Отмена"),("resetParts","Собрать"),("savePart","Сохранить"),("shelf","Модели")]]
         }
         ui.invalidate()
     }
@@ -53,7 +54,7 @@ final class Workshop {
 extension StudioSession {
     func workAction(_ id:String) {
         let w=workshop
-        w.release()
+        w.release();w.feedback=""
         if id=="workshop" {
             leaveDriving();handGame.clear()
             w.files=ModelShelf.files
@@ -63,7 +64,15 @@ extension StudioSession {
         else if id=="resumeParts" { w.shelf=false }
         else if id=="prevShelf" { w.offset=max(0,w.offset-3) }
         else if id=="nextShelf" { w.offset+=3 }
-        else if id=="centerPart",let camera=arView.pointOfView { w.assembly?.place(camera.simdWorldTransform) }
+        else if id=="centerPart",let camera=arView.pointOfView {
+            w.assembly?.place(camera.simdWorldTransform);w.shelf=false
+        } else if id=="savePart",let a=w.assembly {
+            do { try a.saveLayout();w.feedback="Сборка сохранена на iPhone" }
+            catch { w.feedback="Не удалось сохранить сборку" }
+        } else if (id=="inPart" || id=="outPart"),let a=w.assembly,!a.selected.isEmpty,let camera=arView.pointOfView {
+            let axis=a.root.simdConvertVector(SIMD3<Float>(0,0,id=="inPart" ? 0.04 : -0.04),from:camera)
+            a.checkpoint();a.transform(a.snapshot,shift:axis)
+        }
         else if id.hasPrefix("asset"),let index=Int(id.dropFirst(5)),index>=0,index<=w.files.count {
             let url:URL?=index==0 ? nil : w.files[index-1]
             w.loading=true
@@ -127,7 +136,7 @@ extension StudioSession {
         if begin {
             w.owner=h.identity
             if a.tool=="pick" {
-                if let hit { a.select(hit.0);w.sync(workspace) }
+                if let hit { w.feedback="";a.select(hit.0);w.sync(workspace) }
                 return
             }
             guard !a.selected.isEmpty else { w.release();return }
