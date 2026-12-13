@@ -115,20 +115,42 @@ final class Assembly {
         let end=root.simdConvertPosition(origin+direction*length,from:nil)
         guard let h=root.hitTestWithSegment(from:SCNVector3(start),to:SCNVector3(end),options:[SCNHitTestOption.searchMode.rawValue:SCNHitTestSearchMode.closest.rawValue,SCNHitTestOption.backFaceCulling.rawValue:false]).first,
               let index=parts.firstIndex(where:{$0 === h.node.parent}) else { return nil }
-        return (index,Point(h.worldCoordinates))
+        return (index,h.node.simdConvertPosition(Point(h.localCoordinates),to:nil))
     }
-    // Probe only the geometry within fingertip reach, in metres, even on a scaled part.
+    // Compare distances in metres. A short segment across the whole scene can
+    // miss thin faces, particularly before SceneKit has presented a frame.
     func contact(_ p:Point,along direction:Point,selectedOnly:Bool=false)->Int? {
         var best:Float=0.036
         var index:Int?
         let axes:[Point]=[direction,[1,0,0],[0,1,0],[0,0,1]]
-        for axis in axes {
-            for sign:Float in [-1,1] {
-                guard let (i,pos)=hit(p,axis*sign,length:best),!selectedOnly || selected.contains(i) else { continue }
-                let distance=simd_distance(pos,p)
-                if distance<best { best=distance;index=i }
+        for i in parts.indices where !selectedOnly || selected.contains(i) {
+            let node=parts[i].childNodes[0]
+            guard let geometry=node.geometry else { continue }
+            let transform=node.simdWorldTransform
+            let inverse=simd_inverse(transform)
+            func xyz(_ v:SIMD4<Float>)->Point { Point(v.x,v.y,v.z) }
+            let local=xyz(inverse*SIMD4<Float>(p,1))
+            let (minCorner,maxCorner)=geometry.boundingBox
+            let nearest=simd_min(simd_max(local,Point(minCorner)),Point(maxCorner))
+            let bound=simd_distance(p,xyz(transform*SIMD4<Float>(nearest,1)))
+            guard bound<best else { continue }
+            // The demo consists of boxes. Its edge bevels are below a fingertip's radius.
+            if source==nil || geometry is SCNBox {
+                best=bound;index=i;continue
             }
-            if best<0.006 { break }
+            // For arbitrary meshes, reject empty space within the bounding box.
+            for axis in axes {
+                let span=xyz(inverse*SIMD4<Float>(axis*best,0))
+                let hits=node.hitTestWithSegment(from:SCNVector3(local-span),to:SCNVector3(local+span),
+                    options:[SCNHitTestOption.searchMode.rawValue:SCNHitTestSearchMode.all.rawValue,
+                             SCNHitTestOption.backFaceCulling.rawValue:false])
+                for h in hits {
+                    let q=xyz(transform*SIMD4<Float>(Point(h.localCoordinates),1))
+                    let distance=simd_distance(p,q)
+                    if distance<best { best=distance;index=i }
+                }
+                if best<0.002 { break }
+            }
         }
         return index
     }
