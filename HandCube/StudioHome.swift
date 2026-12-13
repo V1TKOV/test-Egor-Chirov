@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum StudioRoute: String, CaseIterable, Identifiable {
-    case home, forest, lake, winter, draw, game, defense, remoteCar, helicopter, nightVision, youtube, spotify, controller
+    case workshop, desktop, home, forest, lake, winter, draw, game, defense, remoteCar, helicopter, nightVision, youtube, spotify, controller
     var id: String { rawValue }
     var info: (String, String, String) {
         switch self {
@@ -9,6 +9,8 @@ enum StudioRoute: String, CaseIterable, Identifiable {
         case .lake: return ("Озеро","Рассвет на воде","water.waves")
         case .winter: return ("Альпы","Лаго-д’Изола","mountain.2.fill")
         case .home: return ("Пространство", "Все инструменты", "viewfinder")
+        case .workshop: return ("Мастерская","Сборка и детали","cube.transparent")
+        case .desktop: return ("Экран ПК","По QR через Wi-Fi","desktopcomputer")
         case .draw: return ("Рисование", "Щипок в воздухе", "scribble.variable")
         case .game: return ("Песочница", "Физика предметов", "cube.transparent.fill")
         case .defense: return ("Защита комнаты", "Три волны", "shield.lefthalf.filled")
@@ -49,6 +51,7 @@ private struct Ribbon: View {
 }
 
 struct StudioHome: View {
+    @State private var library=false
     let launch: (StudioRoute, Bool) -> Void
     @AppStorage("studio.stereo") private var stereo = false
     @Environment(\.dynamicTypeSize) var type
@@ -83,6 +86,15 @@ struct StudioHome: View {
                         }.foregroundStyle(.black).padding(16).background(lime,in:RoundedRectangle(cornerRadius:19))
                     }.padding(10).background(LinearGradient(colors:[Color(red:0.19,green:0.15,blue:0.31),panel],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:28))
                 }
+                group("Инструменты",[.workshop,.desktop])
+                Button { library=true } label:{
+                    HStack {
+                        Label("Мои модели",systemImage:"folder.fill").foregroundStyle(lime)
+                        Spacer()
+                        Text("Импорт USDZ и OBJ").font(.footnote)
+                        Image(systemName:"chevron.right")
+                    }.padding().background(panel,in:RoundedRectangle(cornerRadius:18))
+                }.sheet(isPresented:$library){ ModelLibrary() }
                 group("Быстрый запуск",[.draw,.game,.defense,.nightVision])
                 group("Окружение · LiDAR",[.forest,.lake,.winter])
                 Text("Смотри вокруг с места. При приближении к препятствию вернётся камера. Стекло и предметы вне поля зрения могут остаться незамеченными.")

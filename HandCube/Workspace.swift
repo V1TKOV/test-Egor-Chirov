@@ -4,6 +4,9 @@ import UIKit
 final class Workspace {
     typealias Control = (String,CGRect,String)
     typealias Entry = (String,String)
+    var toolRows:[[Entry]]=[[("shelf","Мои модели")]]
+    var toolHint="",deskHint="",deskControl=false,liveMask=true
+    var toolFlags=Set<String>()
     var onChange:(()->Void)?
     private(set) var revision=0
     private(set) var page="home"
@@ -16,7 +19,7 @@ final class Workspace {
     var advanced=false
     func invalidate() { revision+=1; onChange?() }
     func activate(_ id:String) {
-        guard ["home","game","draw","settings","system","defense","drive","helicopter","advanced"].contains(id) else { return }
+        guard ["workshop","desktop","home","game","draw","settings","system","defense","drive","helicopter","advanced"].contains(id) else { return }
         advanced = id == "advanced"
         page = advanced ? "settings" : id
         invalidate()
@@ -24,10 +27,15 @@ final class Workspace {
 
     private func rows(_ zoom:CGFloat,_ gap:CGFloat) -> [[Entry]] {
         switch page {
+        case "workshop": return toolRows
+        case "desktop":
+            return [[("scanPC","Сканировать QR"),("stopPC","Отключить")],
+                    [("centerPC","Перед собой"),("smallerPC","Меньше"),("largerPC","Больше")],
+                    [("controlPC","Клики щипком"),("gameHide","Скрыть меню")]]
         case "home":
             return [[("game","Песочница"),("draw","Рисование"),("defense","Защита комнаты")],
                     [("remoteCar","Машинка"),("helicopter","Вертолёт"),("nightVision",nightVision ? "Камера" : "LiDAR")],
-                    [("youtube","YouTube"),("spotify","Spotify")],
+                    [("workshop","Мастерская"),("desktop","Экран ПК"),("youtube","YouTube"),("spotify","Spotify")],
                     [("forest","Лес"),("lake","Озеро"),("winter","Альпы"),("camera","Камера")]]
         case "game":
             return [[("gameSpawn","Куб"),("gameSphere","Шар"),("gameStar","Звезда")],
@@ -50,7 +58,7 @@ final class Workspace {
                     [("beamDown","Луч −"),("beamUp","Луч +"),("beamReset","Сброс луча")],
                     [("resetOptics","Сброс экрана"),("settings","Назад")]]
         case "settings":
-            return [[("color","Акцент"),("size","Размер окна")],[("cursorColor","Цвет луча"),("cursorSize","Точка")],[("advanced","Окуляры и направление лучей")]]
+            return [[("color","Акцент"),("size","Размер окна")],[("cursorColor","Цвет луча"),("cursorSize","Точка")],[("advanced","Окуляры и направление лучей")],[("mask","Живая глубина · LiDAR")]]
         default:
             return [[("sysBring","Перед собой"),("sysWall",wallLabel)],[("sysReposition","Закрепить заново"),("sysHide","Скрыть")],[("showcase","Чистый кадр")]]
         }
@@ -80,12 +88,12 @@ final class Workspace {
     func render(hover:String?,accent:UIColor,eyeZoom:CGFloat,separation:CGFloat,directTouch:Bool,cursorSize:CGFloat)->UIImage {
         let format=UIGraphicsImageRendererFormat()
         format.scale=1
-        let titles=["home":"HandPanel","game":"Песочница","settings":"Настройки","system":"Окно","draw":"Рисование","drive":"Машинка","helicopter":"Вертолёт","defense":"Защита комнаты"]
-        let hints=["home":"Выбери режим лучом и сделай щипок","game":"Щипок — взять   /   Ладонь — толкнуть","draw":drawingInfo,"system":"Двойное касание экрана вернёт управление","drive":"Пульт B · стик и курки","helicopter":"Пульт B · стик и курки"]
+        let titles=["workshop":"Мастерская","desktop":"Экран ПК","home":"HandPanel","game":"Песочница","settings":"Настройки","system":"Окно","draw":"Рисование","drive":"Машинка","helicopter":"Вертолёт","defense":"Защита комнаты"]
+        let hints=["workshop":toolHint,"desktop":deskHint,"home":"Выбери режим лучом и сделай щипок","game":"Щипок — взять   /   Ладонь — толкнуть","draw":drawingInfo,"system":"Двойное касание экрана вернёт управление","drive":"Пульт B · стик и курки","helicopter":"Пульт B · стик и курки"]
         let metrics="Экран \(Int(100*eyeZoom))%   /   Центры \(Int(100+200*separation))%   /   Лучи \(Int(leftRayAngle))°  \(Int(rightRayAngle))°   ×\(String(format:"%.1f",Double(beamGain)))"
         let subtitle=advanced ? metrics : hints[page] ?? ""
         let items=controls(eyeZoom:eyeZoom,separation:separation,directTouch:directTouch,cursorSize:cursorSize)
-        let active=["gameGrid":gridVisible,"gravity":gravityEnabled,"gameFeet":footTracking,"glow":neon,"nightVision":nightVision,"gameDeleteMode":deletingObjects]
+        let active=["mask":liveMask,"controlPC":deskControl,"gameGrid":gridVisible,"gravity":gravityEnabled,"gameFeet":footTracking,"glow":neon,"nightVision":nightVision,"gameDeleteMode":deletingObjects]
         let inks:[UIColor]=[.systemCyan,.systemPink,.systemYellow,.systemGreen,.white,.systemPurple]
         return UIGraphicsImageRenderer(size:CGSize(width:1200,height:700),format:format).image { _ in
             Orbit.plate(CGRect(x:3,y:3,width:1194,height:694),Orbit.night,46,edge:accent.withAlphaComponent(0.45))
@@ -98,7 +106,7 @@ final class Workspace {
             }
             for (id,r,title) in items {
                 let dock=r.minY>=590
-                let selected=id==self.page || active[id]==true || id=="ink\(self.drawingColor)" || id=="brush\(self.drawingWidth)"
+                let selected=(self.page=="workshop" && self.toolFlags.contains(id)) || id==self.page || active[id]==true || id=="ink\(self.drawingColor)" || id=="brush\(self.drawingWidth)"
                 let danger=id.hasPrefix("gameDelete")
                 let tint=danger ? Orbit.rose : accent
                 let fill=hover==id ? tint : (selected ? tint.withAlphaComponent(0.22) : (dock ? Orbit.night : Orbit.panel))

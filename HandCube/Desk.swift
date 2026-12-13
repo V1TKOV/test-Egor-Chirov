@@ -1,0 +1,129 @@
+import ARKit
+import CoreImage
+import CryptoKit
+import Network
+import SceneKit
+import UIKit
+
+final class Desk {
+    let screen=SCNNode()
+    let plane=SCNPlane(width:0.9,height:0.51)
+    private var connection:NWConnection?
+    private var key:SymmetricKey?
+    private var nextClick:SIMD2<Float>?
+    private var scanning=false,busy=false,canClick=false,control=false
+    private var revision=UUID()
+    private var lastScan:Double=0,deadline:Double=0
+    private let queue=DispatchQueue(label:"studio.qr",qos:.userInitiated)
+    private lazy var detector=CIDetector(ofType:CIDetectorTypeQRCode,context:nil,options:[CIDetectorAccuracy:CIDetectorAccuracyHigh])
+    var changed:((String)->Void)?
+    var message="Наведи камеру на QR-код HandPanel на ПК" { didSet { changed?(message) } }
+    var enabled:Bool { control }
+    init() {
+        let m=SCNMaterial();m.lightingModel = .constant
+        plane.materials=[m];screen.geometry=plane;screen.isHidden=true
+    }
+    deinit { connection?.cancel() }
+    func stop() {
+        revision=UUID();scanning=false;control=false;canClick=false;nextClick=nil
+        connection?.cancel();connection=nil;key=nil
+        screen.isHidden=true;plane.firstMaterial?.diffuse.contents=nil
+    }
+    func start() {
+        stop();scanning=true;message="Наведи камеру на QR-код HandPanel на ПК"
+    }
+    func place(_ camera:simd_float4x4) {
+        var m=camera;m.columns.3=camera*SIMD4<Float>(0,0,-1.25,1);screen.simdWorldTransform=m
+    }
+    func toggle() {
+        guard canClick else { message="Только просмотр · на ПК нужен флаг --control";return }
+        control.toggle();nextClick=nil
+        message=control ? "Щипок по экрану — левый клик" : "Только просмотр"
+    }
+    func hit(_ o:SIMD3<Float>,_ d:SIMD3<Float>)->(SIMD3<Float>,SIMD2<Float>)? {
+        guard !screen.isHidden else { return nil }
+        let p=screen.simdConvertPosition(o,from:nil),v=screen.simdConvertVector(d,from:nil)
+        guard v.z < -0.001,p.z>0 else { return nil }
+        let local=p-v*(p.z/v.z)
+        let uv=SIMD2<Float>(0.5+local.x/Float(plane.width),0.5-local.y/Float(plane.height))
+        guard uv.x>=0,uv.x<=1,uv.y>=0,uv.y<=1 else { return nil }
+        return (screen.simdConvertPosition(local,to:nil),uv)
+    }
+    func click(_ uv:SIMD2<Float>) { if control { nextClick=uv } }
+    func tick(_ frame:ARFrame) {
+        if connection != nil,CACurrentMediaTime()>deadline { fail();return }
+        guard scanning,!busy,frame.timestamp-lastScan>0.45 else { return }
+        busy=true;lastScan=frame.timestamp
+        let image=CIImage(cvPixelBuffer:frame.capturedImage),token=revision
+        queue.async { [weak self] in
+            let code=(self?.detector?.features(in:image).first as? CIQRCodeFeature)?.messageString
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.busy=false
+                if let code,self.revision==token,self.scanning { self.connect(code) }
+            }
+        }
+    }
+    private func connect(_ code:String) {
+        let f=code.components(separatedBy:"|")
+        guard f.count==4,f[0]=="hpdesk1",let address=IPv4Address(f[1]),
+              let port=UInt16(f[2]),port>1024,f[3].utf8.count==64 else { return }
+        let ip=Array(address.rawValue)
+        guard ip[0]==10 || (ip[0]==192 && ip[1]==168) || (ip[0]==172 && (16...31).contains(ip[1])) else { return }
+        var bytes=Data()
+        let hex=Array(f[3].utf8)
+        for i in stride(from:0,to:64,by:2) {
+            guard let b=UInt8(String(decoding:hex[i...i+1],as:UTF8.self),radix:16) else { return }
+            bytes.append(b)
+        }
+        scanning=false;key=SymmetricKey(data:bytes)
+        let config=NWParameters.tcp;config.requiredInterfaceType = .wifi
+        let c=NWConnection(host:.ipv4(address),port:NWEndpoint.Port(rawValue:port)!,using:config)
+        connection=c;deadline=CACurrentMediaTime()+18;message="Подключение по Wi-Fi…"
+        c.stateUpdateHandler={ [weak self,weak c] state in
+            guard let self,let c,self.connection===c else { return }
+            switch state {
+            case .ready:self.request()
+            case .failed:self.fail()
+            default:break
+            }
+        }
+        c.start(queue:.main)
+    }
+    private func fail() { stop();message="Связь потеряна · проверь Wi-Fi и повтори сканирование" }
+    private func receive(_ count:Int,_ done:@escaping (Desk,Data)->Void) {
+        guard let c=connection else { return }
+        c.receive(minimumIncompleteLength:count,maximumLength:count) { [weak self,weak c] data,_,_,_ in
+            guard let self,let c,self.connection===c else { return }
+            guard let data,data.count==count else { self.fail();return }
+            done(self,data)
+        }
+    }
+    private func request() {
+        receive(16) { desk,challenge in
+            guard let key=desk.key,let c=desk.connection else { return }
+            let xy=desk.nextClick ?? SIMD2<Float>(repeating:-1);desk.nextClick=nil
+            let raw=[xy.x.bitPattern.bigEndian,xy.y.bitPattern.bigEndian].withUnsafeBytes{Data($0)}
+            guard let packet=try? AES.GCM.seal(raw,using:key,authenticating:challenge).combined else { desk.fail();return }
+            c.send(content:packet,completion:.idempotent)
+            desk.receive(4) { desk,header in
+                let length=header.reduce(0){$0*256+Int($1)}
+                guard length>29,length<=3000000 else { desk.fail();return }
+                desk.receive(length) { desk,body in
+                    guard let box=try? AES.GCM.SealedBox(combined:body),
+                          let data=try? AES.GCM.open(box,using:key,authenticating:challenge+packet.prefix(12)),
+                          let image=UIImage(data:Data(data.dropFirst())),image.size.width>0 else { desk.fail();return }
+                    desk.deadline=CACurrentMediaTime()+5
+                    desk.canClick=data.first==1
+                    desk.plane.height=desk.plane.width*image.size.height/image.size.width
+                    desk.plane.firstMaterial?.diffuse.contents=image
+                    if desk.screen.isHidden {
+                        desk.screen.isHidden=false
+                        desk.message=desk.canClick ? "Экран подключён · клики выключены" : "Экран подключён · только просмотр"
+                    }
+                    desk.request()
+                }
+            }
+        }
+    }
+}

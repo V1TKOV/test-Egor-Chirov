@@ -24,7 +24,7 @@ extension StudioSession {
         let eligible=hands.filter { $0.identity == 1 && $0.palmSide>0.18 }
         let host=eligible.first(where:{$0.identity==hostIdentity}) ?? eligible.first
         if hostIdentity != host?.identity { backTap.reset(); hostIdentity=host?.identity }
-        let gamePinchActive=(workspace.page == "game" || workspace.page == "draw") && hands.contains{$0.pinchRatio<0.5}
+        let gamePinchActive=["game","draw","workshop","desktop"].contains(workspace.page) && hands.contains{$0.pinchRatio<0.5}
         if !cleanFrame,let host, !dragging, !resizing, !game.holding, quickMenu == nil, !gamePinchActive {
             let other=hands.first(where:{$0.identity == 2})
             let size=arView.bounds.size
@@ -40,6 +40,9 @@ extension StudioSession {
                 return
             }
         } else { backTap.reset();palmProgress.forEach{$0.isHidden=true} }
+        if (workspace.page=="workshop" || workspace.page=="desktop") && quickMenu==nil {
+            toolHands(hands,time:time);return
+        }
         if workspace.page == "draw" && quickMenu == nil {
             lastHandTime=CACurrentMediaTime();handGame.clear()
             if !drawing.drawing && updateGamePalette(hands,time:time) { drawing.suspend() }

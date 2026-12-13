@@ -197,6 +197,7 @@ extension StudioSession {
     }
 
     func clearHand() {
+        workshop.release()
         drawing?.suspend()
         palettePinch=PinchState();paletteRole=nil;paletteArmed=false;paletteAim=nil
         mediaDragging=nil;mediaResizing=nil;mediaResizePoint=nil;media.hover(nil)

@@ -29,6 +29,9 @@ struct HandPose {
 // All SceneKit, anchor and interaction mutations are made on the main queue.
 final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegate {
     var singleView=false
+    let workshop=Workshop()
+    let desk=Desk()
+    let liveMask=DepthMask()
     var pendingRoute:StudioRoute?
     var worldNode:SCNNode?
     var landscape:Landscape?
@@ -239,6 +242,12 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         let inherited = sqrt((sx >= 0.55 && sx <= 3 ? sx : 1)*(sy >= 0.55 && sy <= 3 ? sy : 1))
         let uniform = savedUniform >= 0.55 && savedUniform <= 3 ? savedUniform : inherited
         windowScale = SIMD2<Float>(repeating:uniform)
+        arView.scene.rootNode.addChildNode(desk.screen)
+        desk.changed={ [weak self] hint in
+            guard let self else { return }
+            self.workspace.deskHint=hint;self.workspace.deskControl=self.desk.enabled
+            self.workspace.invalidate()
+        }
         workspace.onChange = { [weak self] in
             guard let self else { return }
             let next=self.workspace.page,previous=self.previousPage
@@ -251,6 +260,10 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
             self.previousPage=next
             if previous=="defense",next != previous { self.defense.stop() }
             if previous != next {
+                self.workshop.release()
+                if previous=="desktop" { self.desk.stop() }
+                if previous=="workshop" { self.workshop.job=UUID();self.workshop.loading=false }
+                self.workshop.assembly?.root.isHidden=next != "workshop"
                 self.handGame.clear()
                 self.footGame.clear()
                 if previous=="drive" { self.car.remove();self.driving=false }
@@ -412,7 +425,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { config.frameSemantics.insert(.sceneDepth) }
         textureKey = ""
 
-        // Reconstruction supplies invisible room collisions; camera occlusion remains disabled.
+        // Reconstruction supplies invisible room collisions; dynamic depth is composited separately.
         normalTracking = false
         clearHand()
         arView.session.run(config, options: reset ? [.resetTracking, .removeExistingAnchors] : [])
@@ -427,6 +440,8 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         link.preferredFramesPerSecond=30;link.add(to:.main,forMode:.common);timer=link
     }
     @objc func background() {
+        desk.stop()
+        if workspace.page=="desktop" { desk.message="Сеанс завершён · сканируй новый код" }
         reveal.reset();worldNode?.isHidden=true
         realViews.forEach { $0.image=nil }
         pauseFlight(); helicopterRemote.stop()
@@ -457,6 +472,10 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         setStatus("Сделай щипок, чтобы вернуть окно")
     }
     @objc func resetTracking() {
+        desk.stop()
+        workshop.assembly?.root.removeFromParentNode()
+        workshop.assembly=nil;workshop.shelf=true;workshop.job=UUID();workshop.loading=false
+        if workspace.page=="workshop" { workshop.sync(workspace) }
         selectLandscape(nil)
         if remoteDriving { pendingRoute = .remoteCar }
         if workspace.page == "helicopter" { pendingRoute = .helicopter }

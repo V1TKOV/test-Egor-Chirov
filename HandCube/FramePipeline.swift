@@ -25,6 +25,8 @@ extension StudioSession {
             panel?.isHidden = cleanFrame || !normalTracking || menuHidden
             notice.isHidden=cleanFrame || menuHidden || anchor != nil
 
+            if workspace.page=="desktop" { desk.tick(frame) }
+            liveMask.update(frame,root:arView.scene.rootNode,enabled:workspace.liveMask && normalTracking && !nightVision && landscape==nil)
             game.room.poseReliable=normalTracking
             if normalTracking { game.room.process(time:CACurrentMediaTime()) }
             if nightVision,let camera=arView.pointOfView,nightBackdrop.parent !== camera {

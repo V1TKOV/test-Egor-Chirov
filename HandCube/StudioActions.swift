@@ -31,7 +31,24 @@ extension StudioSession {
             if workspace.page != "home" { workspace.activate("home") }
             media.action(control);return
         }
+        if workspace.page=="workshop",workspace.toolRows.joined().contains(where:{$0.0==control}) {
+            workAction(control);return
+        }
         switch control {
+        case "workshop": workAction(control)
+        case "desktop":
+            leaveDriving();handGame.clear();workspace.activate(control)
+            if let camera=arView.pointOfView { desk.place(camera.simdWorldTransform) }
+            desk.start();showGamePalette(reposition:true)
+        case "scanPC": desk.start()
+        case "stopPC": desk.stop();desk.message="Отключено"
+        case "centerPC": if let camera=arView.pointOfView { desk.place(camera.simdWorldTransform) }
+        case "smallerPC","largerPC":
+            let factor:CGFloat=control=="smallerPC" ? 1/1.2 : 1.2
+            let width=min(2.4,max(0.3,desk.plane.width*factor))
+            desk.plane.height*=width/desk.plane.width;desk.plane.width=width
+        case "controlPC": desk.toggle()
+        case "mask": workspace.liveMask.toggle()
         case "youtube", "spotify":
             if let kind=MediaKind(rawValue:control),let frame=arView.session.currentFrame,normalTracking {
                 if media.open(kind,camera:frame.camera.transform) {
