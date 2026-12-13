@@ -32,12 +32,13 @@ final class DeskFrameTests:XCTestCase {
     }
     func testVirtualMonitorShowsSuccessiveJPEGs() throws {
         let scene=SCNScene(),camera=SCNNode(),desk=Desk()
-        camera.camera=SCNCamera();camera.position=SCNVector3(0,0,1)
+        camera.camera=SCNCamera();camera.camera?.zNear=0.01;camera.camera?.zFar=30;camera.position=SCNVector3(0,0,1.25)
         scene.rootNode.addChildNode(camera);scene.rootNode.addChildNode(desk.screen)
         let renderer=SCNRenderer(device:MTLCreateSystemDefaultDevice(),options:nil)
         renderer.scene=scene;renderer.pointOfView=camera
         for (n,color) in [UIColor.red,UIColor.blue].enumerated() {
             desk.display(try frame(color))
+            SCNTransaction.flush()
             let shot=renderer.snapshot(atTime:Double(n),with:CGSize(width:128,height:128),antialiasingMode:.none)
             let center=try XCTUnwrap(shot.cgImage?.cropping(to:CGRect(x:60,y:60,width:8,height:8)))
             var pixel=[UInt8](repeating:0,count:4)
@@ -46,7 +47,7 @@ final class DeskFrameTests:XCTestCase {
                                               space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
                 c.draw(center,in:CGRect(x:0,y:0,width:1,height:1))
             }
-            XCTAssertGreaterThan(pixel[n==0 ? 0 : 2],100)
+            XCTAssertGreaterThan(pixel[n==0 ? 0 : 2],100,"Frame \(n) RGBA \(pixel)")
             XCTAssertLessThan(pixel[n==0 ? 2 : 0],80)
         }
     }

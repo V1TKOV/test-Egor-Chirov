@@ -3,9 +3,11 @@ import CoreImage
 import CryptoKit
 import Network
 import SceneKit
+import Metal
 import UIKit
 
 final class Desk {
+    private let device=MTLCreateSystemDefaultDevice()
     let screen=SCNNode()
     let plane=SCNPlane(width:0.9,height:0.51)
     let previews=[UIImageView(),UIImageView()]
@@ -141,7 +143,11 @@ final class Desk {
         SCNTransaction.disableActions=true
         let height=plane.width*image.size.height/image.size.width
         if abs(plane.height-height)>0.00001 { plane.height=height }
-        plane.firstMaterial?.diffuse.contents=image
+        if let device,let texture=frame.texture(on:device) {
+            plane.firstMaterial?.diffuse.contents=texture
+        } else {
+            plane.firstMaterial?.diffuse.contents=image
+        }
         screen.isHidden=preview
         SCNTransaction.commit()
         if preview { for v in previews { v.image=image } }
