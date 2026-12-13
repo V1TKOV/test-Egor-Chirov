@@ -191,7 +191,7 @@ final class HandCubeInteraction {
 }
 
 // The wrist and knuckles stay separated when the two fingertips coincide.
-private extension SpatialHandSample {
+extension SpatialHandSample {
     var gripOrientation:simd_quatf? {
         guard joints.count>17,let wrist=joints[0],let indexBase=joints[5],
               let littleBase=joints[17] else { return nil }

@@ -108,6 +108,7 @@ final class RoomReveal {
 
 extension StudioSession {
     func selectLandscape(_ choice:Landscape?) {
+        defer { refreshOcclusion() }
         worldNode?.removeFromParentNode()
         worldNode=nil;landscape=nil
         game.room.immersed=false

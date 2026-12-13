@@ -67,7 +67,9 @@ extension StudioSession {
         guard normalTracking else { return }
         closeQuickMenu()
         pauseFlight()
-        if !menuHidden && panel != nil { workspace.activate("home") }
+        if workspace.page=="workshop",workshop.pending != nil {
+            workshop.cancelPlacement();workshop.sync(workspace)
+        } else if !menuHidden && panel != nil { workspace.activate("home") }
         bringCloser()
     }
 

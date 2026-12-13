@@ -19,7 +19,7 @@ extension StudioSession {
         let transform = frame.displayTransform(for: orientation, viewportSize: viewport)
         let timestamp = frame.timestamp
         let buffer = frame.capturedImage
-        let projector = (workspace.page == "game" || workspace.page == "draw") && !deletingObjects ? HandDepthProjector(frame:frame) : nil
+        let projector = (workspace.page == "game" || workspace.page == "draw" || workspace.page == "workshop") && !deletingObjects ? HandDepthProjector(frame:frame) : nil
         visionQueue.async { [weak self] in
             guard let self else { return }
             defer { self.visionGate.signal() }

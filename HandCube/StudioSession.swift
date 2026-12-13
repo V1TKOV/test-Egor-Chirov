@@ -74,7 +74,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
             nightBackdrop.renderingOrder = -2000
         }
         nightBackdrop.isHidden = !enabled
-        nightVision=enabled;workspace.nightVision=enabled;game.room.nightMode=enabled
+        nightVision=enabled;workspace.nightVision=enabled;game.room.nightMode=enabled;refreshOcclusion()
         textureKey="";refreshPanel()
     }
     let media=MediaHub.shared
@@ -262,7 +262,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
             if previous != next {
                 self.workshop.release()
                 if previous=="desktop" { self.desk.stop() }
-                if previous=="workshop" { self.workshop.job=UUID();self.workshop.loading=false }
+                if previous=="workshop" { self.workshop.job=UUID();self.workshop.loading=false;self.workshop.cancelPlacement() }
                 self.workshop.assembly?.root.isHidden=next != "workshop"
                 self.handGame.clear()
                 self.footGame.clear()
@@ -413,6 +413,21 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         default: setStatus("Разреши камеру в настройках\nприложения или LiveContainer")
         }
     }
+    private(set) var systemOcclusion=false
+    private func configureDepth(_ config:ARWorldTrackingConfiguration) {
+        var semantics:ARConfiguration.FrameSemantics=[]
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { semantics.insert(.sceneDepth) }
+        let withPeople=semantics.union(.personSegmentationWithDepth)
+        systemOcclusion=workspace.liveMask && !nightVision && landscape==nil &&
+            ARWorldTrackingConfiguration.supportsFrameSemantics(withPeople)
+        config.frameSemantics=systemOcclusion ? withPeople : semantics
+    }
+    func refreshOcclusion() {
+        guard running,let config=arView.session.configuration as? ARWorldTrackingConfiguration else { return }
+        let previous=config.frameSemantics
+        configureDepth(config)
+        if previous != config.frameSemantics { arView.session.run(config) }
+    }
     func startSession(reset: Bool) {
         handRoles.reset()
         let config = ARWorldTrackingConfiguration()
@@ -422,7 +437,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
         else if meshSupported { config.sceneReconstruction = .mesh }
         game.room.usesMesh=meshSupported
         config.environmentTexturing = .none
-        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { config.frameSemantics.insert(.sceneDepth) }
+        configureDepth(config)
         textureKey = ""
 
         // Reconstruction supplies invisible room collisions; dynamic depth is composited separately.
@@ -473,6 +488,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
     }
     @objc func resetTracking() {
         desk.stop()
+        workshop.cancelPlacement()
         workshop.assembly?.root.removeFromParentNode()
         workshop.assembly=nil;workshop.shelf=true;workshop.job=UUID();workshop.loading=false
         if workspace.page=="workshop" { workshop.sync(workspace) }

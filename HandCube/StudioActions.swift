@@ -48,7 +48,7 @@ extension StudioSession {
             let width=min(2.4,max(0.3,desk.plane.width*factor))
             desk.plane.height*=width/desk.plane.width;desk.plane.width=width
         case "controlPC": desk.toggle()
-        case "mask": workspace.liveMask.toggle()
+        case "mask": workspace.liveMask.toggle();refreshOcclusion()
         case "youtube", "spotify":
             if let kind=MediaKind(rawValue:control),let frame=arView.session.currentFrame,normalTracking {
                 if media.open(kind,camera:frame.camera.transform) {

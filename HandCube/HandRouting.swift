@@ -8,7 +8,7 @@ import simd
 extension StudioSession {
     func updateHands(_ samples:[HandPose],time:TimeInterval,frame:ARFrame) {
         game.room.handsVisible(!samples.isEmpty,time:time)
-        let roles=handRoles.update(samples.map { HandRoleTracker.Point(x:Double($0.palm.x),y:Double($0.palm.y)) },time:time,allowSideCorrection:!game.holding && !handGame.creating && !samples.contains{$0.pinchRatio<0.4} && !pinching && !dragging && !resizing)
+        let roles=handRoles.update(samples.map { HandRoleTracker.Point(x:Double($0.palm.x),y:Double($0.palm.y)) },time:time,allowSideCorrection:workshop.owner==nil && !game.holding && !handGame.creating && !samples.contains{$0.pinchRatio<0.4} && !pinching && !dragging && !resizing)
         var hands=samples
         for i in hands.indices { hands[i].identity=roles[i] }
         hands=hands.filter{$0.identity != 0}
@@ -25,7 +25,7 @@ extension StudioSession {
         let host=eligible.first(where:{$0.identity==hostIdentity}) ?? eligible.first
         if hostIdentity != host?.identity { backTap.reset(); hostIdentity=host?.identity }
         let gamePinchActive=["game","draw","workshop","desktop"].contains(workspace.page) && hands.contains{$0.pinchRatio<0.5}
-        if !cleanFrame,let host, !dragging, !resizing, !game.holding, quickMenu == nil, !gamePinchActive {
+        if !cleanFrame,workshop.owner==nil,workshop.pending==nil,let host, !dragging, !resizing, !game.holding, quickMenu == nil, !gamePinchActive {
             let other=hands.first(where:{$0.identity == 2})
             let size=arView.bounds.size
             let radius=max(14,host.palmSpan*0.23)

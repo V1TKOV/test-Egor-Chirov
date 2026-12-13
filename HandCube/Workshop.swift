@@ -13,16 +13,26 @@ final class Workshop {
     var active:[Int:PinchState]=[:]
     var armed=Set<Int>()
     var owner:Int?
+    // Ray controls remain available on devices without scene depth.
     var start=SIMD3<Float>.zero
     var pair:SIMD3<Float>?
     var base=[simd_float4x4]()
     var range:Float=0.8
+    let grip=AssemblyGrip()
+    var pending:Assembly?
+    let target=SurfaceTarget()
+    func cancelPlacement() {
+        pending=nil;target.clear();assembly?.root.isHidden=false;release()
+    }
     func release() {
-        owner=nil;active.removeAll();armed.removeAll();pair=nil;base=[]
+        owner=nil;active.removeAll();armed.removeAll();pair=nil;base=[];grip.reset()
     }
     func sync(_ ui:Workspace) {
         ui.toolFlags=[]
-        if shelf || assembly==nil {
+        if pending != nil {
+            ui.toolHint="Укажи на пол или стол и сделай щипок"
+            ui.toolRows=[[("cancelPlace","Отменить установку")]]
+        } else if shelf || assembly==nil {
             ui.toolHint=loading ? "Открываю модель…" : (message.isEmpty ? "Импорт на старте  ·  Мои модели" : message)
             let names=["Демо · Спутник"]+files.map{$0.lastPathComponent}
             offset=min(offset,((names.count-1)/3)*3)
@@ -37,7 +47,7 @@ final class Workshop {
             if !nav.isEmpty { rows.append(nav) }
             ui.toolRows=rows
         } else if let a=assembly {
-            ui.toolFlags=[a.tool]
+            if !ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { ui.toolFlags=[a.tool] }
             if a.multi { ui.toolFlags.insert("multi") }
             ui.toolHint=a.label+"  ·  "+(a.tool=="pick" ? "Щипок по детали" : "Два щипка — масштаб")
             if !feedback.isEmpty { ui.toolHint=feedback }
@@ -46,6 +56,14 @@ final class Workshop {
                 [("all","Все"),("none","Снять"),("smaller","−"),("bigger","+")],
                 [("choosePart","№\(a.cursor+1)  "+String((a.parts[a.cursor].name ?? "").prefix(10))),("nextPart","Далее →"),("inPart","Ближе"),("outPart","Дальше")],
                 [("undoPart","Отмена"),("resetParts","Собрать"),("savePart","Сохранить"),("shelf","Модели")]]
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+                ui.toolHint=feedback.isEmpty ? a.label+"  ·  Левый щипок — набор" : feedback
+                ui.toolRows=[
+                    [("all","Вся модель"),("none","Снять выбор"),("hideParts","Скрыть")],
+                    [("choosePart","№\(a.cursor+1)  "+String((a.parts[a.cursor].name ?? "").prefix(14))),("nextPart","Следующая →")],
+                    [("undoPart","Отмена"),("resetParts","Собрать"),("savePart","Сохранить")],
+                    [("centerPart","Переставить"),("shelf","Модели")]]
+            }
         }
         ui.invalidate()
     }
@@ -60,12 +78,14 @@ extension StudioSession {
             w.files=ModelShelf.files
             workspace.activate(id);showGamePalette(reposition:true)
         } else if w.loading { return }
+        else if id=="cancelPlace" { w.cancelPlacement() }
+        else if id=="hideParts" { menuHidden=true;panel?.isHidden=true }
         else if id=="shelf" { w.shelf=true;w.message="Открытие другой модели заменит текущую сборку" }
         else if id=="resumeParts" { w.shelf=false }
         else if id=="prevShelf" { w.offset=max(0,w.offset-3) }
         else if id=="nextShelf" { w.offset+=3 }
-        else if id=="centerPart",let camera=arView.pointOfView {
-            w.assembly?.place(camera.simdWorldTransform);w.shelf=false
+        else if id=="centerPart",let a=w.assembly {
+            beginPlacement(a);return
         } else if id=="savePart",let a=w.assembly {
             do { try a.saveLayout();w.feedback="Сборка сохранена на iPhone" }
             catch { w.feedback="Не удалось сохранить сборку" }
@@ -82,14 +102,11 @@ extension StudioSession {
                 DispatchQueue.main.async {
                     guard let self,w.job==job else { return }
                     w.loading=false
-                    guard self.workspace.page=="workshop",self.normalTracking,let camera=self.arView.pointOfView else {
+                    guard self.workspace.page=="workshop",self.normalTracking,self.arView.pointOfView != nil else {
                         w.message="Повтори выбор после восстановления трекинга";w.sync(self.workspace);return
                     }
                     if case let .success(a)=result {
-                        w.assembly?.root.removeFromParentNode()
-                        w.assembly=a;w.shelf=false
-                        self.arView.scene.rootNode.addChildNode(a.root)
-                        a.place(camera.simdWorldTransform)
+                        self.beginPlacement(a);return
                     } else { w.message="Проверь файл · до 400 деталей и 600 тыс. вершин" }
                     w.sync(self.workspace)
                 }
@@ -102,6 +119,12 @@ extension StudioSession {
         let w=workshop
         lastHandTime=CACurrentMediaTime();beam.isHidden=true;dot.isHidden=true
         guard normalTracking,!wasRevealed,!cleanFrame,quickMenu==nil else { w.release();return }
+        if workspace.page=="workshop" {
+            if w.pending != nil { updatePlacement(hands,time:time);return }
+            if !w.shelf,let a=w.assembly,ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+                manipulate(a,hands: hands,time:time);return
+            }
+        }
         if w.owner==nil && updateGamePalette(hands,time:time) { w.release();return }
         let pointers=hands.filter{$0.canPinch}
         guard let h=pointers.first(where:{$0.identity==(w.owner ?? paletteRole ?? 2)}) ?? pointers.first,

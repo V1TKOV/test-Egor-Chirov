@@ -26,7 +26,7 @@ extension StudioSession {
             notice.isHidden=cleanFrame || menuHidden || anchor != nil
 
             if workspace.page=="desktop" { desk.tick(frame) }
-            liveMask.update(frame,root:arView.scene.rootNode,enabled:workspace.liveMask && normalTracking && !nightVision && landscape==nil)
+            liveMask.update(frame,root:arView.scene.rootNode,enabled:workspace.liveMask && !systemOcclusion && normalTracking && !nightVision && landscape==nil)
             game.room.poseReliable=normalTracking
             if normalTracking { game.room.process(time:CACurrentMediaTime()) }
             if nightVision,let camera=arView.pointOfView,nightBackdrop.parent !== camera {
@@ -104,6 +104,16 @@ extension StudioSession {
             let label=defenseHUD[i];label.isHidden = cleanFrame || !defense.active
             if label.text != defense.hud { label.text=defense.hud }
             label.frame=CGRect(x:4,y:4,width:max(0,eyeImages[i].bounds.width-8),height:24)
+            if workspace.page=="workshop",normalTracking,!cleanFrame,quickMenu==nil {
+                let g=workshop.grip
+                label.adjustsFontSizeToFitWidth=true
+                if workshop.pending != nil {
+                    label.isHidden=false
+                    label.text=workshop.target.ready ? (workshop.target.touch ? "Коснись квадрата ещё раз" : "Щипок — поставить · меню — отменить") : "Укажи пальцем на пол или стол"
+                } else if !g.message.isEmpty && CACurrentMediaTime()<g.messageUntil {
+                    label.isHidden=false;label.text=g.message
+                }
+            }
         }
 
     }

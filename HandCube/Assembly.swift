@@ -110,16 +110,33 @@ final class Assembly {
         result.highlight()
         return result
     }
-    func place(_ camera:Matrix) {
-        var pose=camera;pose.columns.3=camera*SIMD4<Float>(0.145,0,-0.79,1)
-        root.simdWorldTransform=pose
-    }
-    func hit(_ origin:Point,_ direction:Point)->(Int,Point)? {
+    func hit(_ origin:Point,_ direction:Point,length:Float=12)->(Int,Point)? {
         let start=root.simdConvertPosition(origin,from:nil)
-        let end=root.simdConvertPosition(origin+direction*12,from:nil)
+        let end=root.simdConvertPosition(origin+direction*length,from:nil)
         guard let h=root.hitTestWithSegment(from:SCNVector3(start),to:SCNVector3(end),options:[SCNHitTestOption.searchMode.rawValue:SCNHitTestSearchMode.closest.rawValue,SCNHitTestOption.backFaceCulling.rawValue:false]).first,
               let index=parts.firstIndex(where:{$0 === h.node.parent}) else { return nil }
         return (index,Point(h.worldCoordinates))
+    }
+    // Probe only the geometry within fingertip reach, in metres, even on a scaled part.
+    func contact(_ p:Point,along direction:Point,selectedOnly:Bool=false)->Int? {
+        var best:Float=0.036
+        var index:Int?
+        let axes:[Point]=[direction,[1,0,0],[0,1,0],[0,0,1]]
+        for axis in axes {
+            for sign:Float in [-1,1] {
+                guard let (i,pos)=hit(p,axis*sign,length:best),!selectedOnly || selected.contains(i) else { continue }
+                let distance=simd_distance(pos,p)
+                if distance<best { best=distance;index=i }
+            }
+            if best<0.006 { break }
+        }
+        return index
+    }
+    func togglePart(_ i:Int) {
+        cursor=i
+        if selected.count==parts.count { selected=[] }
+        if selected.contains(i) { selected.remove(i) } else { selected.insert(i) }
+        highlight()
     }
     func select(_ i:Int) {
         cursor=i
@@ -162,7 +179,7 @@ final class Assembly {
         default: break
         }
     }
-    func transform(_ base:[Matrix],shift:Point = .zero,scale:Float=1,rotation:simd_quatf=simd_quatf(angle:0,axis:[0,1,0])) {
+    func transform(_ base:[Matrix],shift:Point = .zero,scale:Float=1,rotation:simd_quatf=simd_quatf(angle:0,axis:[0,1,0]),pivot:Point?=nil) {
         guard !selected.isEmpty else { return }
         var low=Point(repeating:.infinity),high = -low
         for i in selected {
@@ -171,7 +188,7 @@ final class Assembly {
             let p=m.columns.3
             low=simd_min(low,Point(p.x,p.y,p.z));high=simd_max(high,Point(p.x,p.y,p.z))
         }
-        let center=(low+high)*0.5
+        let center=pivot ?? ((low+high)*0.5)
         var delta=Matrix(rotation)*Matrix(diagonal:[scale,scale,scale,1])
         delta.columns.3=SIMD4<Float>(center+shift-rotation.act(center*scale),1)
         for i in selected { parts[i].simdTransform=delta*base[i] }

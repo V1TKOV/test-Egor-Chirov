@@ -58,7 +58,7 @@ final class Workspace {
                     [("beamDown","Луч −"),("beamUp","Луч +"),("beamReset","Сброс луча")],
                     [("resetOptics","Сброс экрана"),("settings","Назад")]]
         case "settings":
-            return [[("color","Акцент"),("size","Размер окна")],[("cursorColor","Цвет луча"),("cursorSize","Точка")],[("advanced","Окуляры и направление лучей")],[("mask","Живая глубина · LiDAR")]]
+            return [[("color","Акцент"),("size","Размер окна")],[("cursorColor","Цвет луча"),("cursorSize","Точка")],[("advanced","Окуляры и направление лучей")],[("mask","Перекрытие · ARKit")]]
         default:
             return [[("sysBring","Перед собой"),("sysWall",wallLabel)],[("sysReposition","Закрепить заново"),("sysHide","Скрыть")],[("showcase","Чистый кадр")]]
         }

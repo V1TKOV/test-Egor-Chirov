@@ -106,6 +106,9 @@ extension StudioSession {
     }
     @objc func tapScene(_ gesture: UITapGestureRecognizer) {
         guard !wasRevealed,!cleanFrame,normalTracking, let point = scenePoint(for: gesture) else { return }
+        if workspace.page=="workshop",workshop.pending != nil {
+            aimPlacement(point,now:CACurrentMediaTime(),tapped:true);return
+        }
         if let hit=combinedWindowHit(at:point),let id=hit.1,id.hasPrefix("quick") { activate(id) }
         else if let hit=combinedWindowHit(at:point),let id=hit.1,id.hasPrefix("media:") { activate(id) }
         else if workspace.page=="workshop",!workshop.shelf,let a=workshop.assembly,

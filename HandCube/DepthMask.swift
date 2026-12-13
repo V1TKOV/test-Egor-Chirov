@@ -30,17 +30,17 @@ final class DepthMask {
         let row=CVPixelBufferGetBytesPerRow(map),qrow=CVPixelBufferGetBytesPerRow(quality)
         let k=frame.camera.intrinsics,size=frame.camera.imageResolution
         let sx=Float(size.width)/Float(width),sy=Float(size.height)/Float(height)
-        let count=(width+1)/2
+        let count=width
         var points=[SCNVector3](),indices=[Int32]()
-        points.reserveCapacity(count*((height+1)/2));indices.reserveCapacity(width*height*2)
+        points.reserveCapacity(count*height);indices.reserveCapacity(width*height*6)
         func triangle(_ i:Int,_ j:Int,_ l:Int) {
             let a=points[i].z,b=points[j].z,c=points[l].z
             let near=max(a,b,c)
             guard near<0,near-min(a,b,c)<max(0.045,-near*0.05) else { return }
             indices.append(Int32(i));indices.append(Int32(j));indices.append(Int32(l))
         }
-        for y in stride(from:0,to:height,by:2) {
-            for x in stride(from:0,to:width,by:2) {
+        for y in 0..<height {
+            for x in 0..<width {
                 let z=data.advanced(by:y*row+x*4).load(as:Float.self)
                 guard z>=0.18,z<4,confidence.advanced(by:y*qrow+x).load(as:UInt8.self)>0 else {
                     points.append(SCNVector3Zero);continue
