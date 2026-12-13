@@ -15,7 +15,7 @@ enum ImportIssue: String, LocalizedError {
 enum ModelShelf {
     static let directory=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("Models",isDirectory:true)
     static let formats=["usdz","obj"]
-    static let types:[UTType]=[.usdz,.obj,.zip]
+    static let types:[UTType]=[UTType.usdz,UTType(filenameExtension:"obj",conformingTo:.data),UTType.zip].compactMap { $0 }
     static func layout(for file:URL?)->URL {
         directory.appendingPathComponent((file?.lastPathComponent ?? "satellite")+".layout")
     }
