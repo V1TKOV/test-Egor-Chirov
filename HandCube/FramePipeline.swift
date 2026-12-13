@@ -124,6 +124,11 @@ extension StudioSession {
         eyeImages.forEach { $0.image = image }
         for i in 0..<(singleView ? 1 : 2) {
             let fit=AVMakeRect(aspectRatio:image.size,insideRect:eyeImages[i].bounds)
+            if desk.preview {
+                let v=desk.previews[i]
+                v.isHidden = !normalTracking || quickMenu != nil || !menuHidden || wasRevealed
+                v.frame=fit.insetBy(dx:fit.width*0.05,dy:fit.height*0.05)
+            }
             let photo=eyeImages[i].convert(fit,to:eyeContainers[i])
             ambientViews[i].update(image:image,pictureRect:photo,time:CACurrentMediaTime())
         }

@@ -40,6 +40,9 @@ extension StudioSession {
             leaveDriving();handGame.clear();workspace.activate(control)
             if let camera=arView.pointOfView { desk.place(camera.simdWorldTransform) }
             desk.start();showGamePalette(reposition:true)
+        case "previewPC":
+            desk.togglePreview()
+            if desk.preview { menuHidden=true;panel?.isHidden=true }
         case "scanPC": desk.start()
         case "stopPC": desk.stop();desk.message="Отключено"
         case "centerPC": if let camera=arView.pointOfView { desk.place(camera.simdWorldTransform) }

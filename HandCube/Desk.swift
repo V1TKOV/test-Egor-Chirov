@@ -8,6 +8,12 @@ import UIKit
 final class Desk {
     let screen=SCNNode()
     let plane=SCNPlane(width:0.9,height:0.51)
+    let previews=[UIImageView(),UIImageView()]
+    private(set) var preview=false
+    private var darkFrames=0
+    private var noPicture=false
+    private var latest:UIImage?
+    private let decoder=DispatchQueue(label:"studio.pc.jpeg",qos:.userInitiated)
     private var connection:NWConnection?
     private var key:SymmetricKey?
     private var nextClick:SIMD2<Float>?
@@ -21,6 +27,11 @@ final class Desk {
     var enabled:Bool { control }
     init() {
         let m=SCNMaterial();m.lightingModel = .constant
+        m.isDoubleSided=true
+        m.diffuse.mipFilter = .none
+        for v in previews {
+            v.isHidden=true;v.contentMode = .scaleAspectFit;v.isUserInteractionEnabled=false
+        }
         plane.materials=[m];screen.geometry=plane;screen.isHidden=true
     }
     deinit { connection?.cancel() }
@@ -28,6 +39,8 @@ final class Desk {
         revision=UUID();scanning=false;control=false;canClick=false;nextClick=nil
         connection?.cancel();connection=nil;key=nil
         screen.isHidden=true;plane.firstMaterial?.diffuse.contents=nil
+        preview=false;latest=nil;darkFrames=0;noPicture=false
+        for v in previews { v.image=nil;v.isHidden=true }
     }
     func start() {
         stop();scanning=true;message="Наведи камеру на QR-код HandPanel на ПК"
@@ -36,12 +49,13 @@ final class Desk {
         var m=camera;m.columns.3=camera*SIMD4<Float>(0,0,-1.25,1);screen.simdWorldTransform=m
     }
     func toggle() {
+        guard !preview,!noPicture else { return }
         guard canClick else { message="Только просмотр · на ПК нужен флаг --control";return }
         control.toggle();nextClick=nil
         message=control ? "Щипок по экрану — левый клик" : "Только просмотр"
     }
     func hit(_ o:SIMD3<Float>,_ d:SIMD3<Float>)->(SIMD3<Float>,SIMD2<Float>)? {
-        guard !screen.isHidden else { return nil }
+        guard !screen.isHidden,!noPicture,!preview else { return nil }
         let p=screen.simdConvertPosition(o,from:nil),v=screen.simdConvertVector(d,from:nil)
         guard v.z < -0.001,p.z>0 else { return nil }
         let local=p-v*(p.z/v.z)
@@ -99,6 +113,40 @@ final class Desk {
             done(self,data)
         }
     }
+    func togglePreview() {
+        guard latest != nil else { return }
+        preview.toggle()
+        control=false;nextClick=nil
+        screen.isHidden=preview
+        for v in previews { v.isHidden = !preview;v.image=preview ? latest : nil }
+        status()
+    }
+    private func status() {
+        if noPicture { message="ПК присылает чёрные кадры · проверь захват на ПК" }
+        else if preview { message="Прямой просмотр · клики выключены" }
+        else if let latest {
+            let mode=control ? "Клики включены" : (canClick ? "Клики выключены" : "Только просмотр")
+            message="\(Int(latest.size.width)) × \(Int(latest.size.height)) · "+mode
+        }
+    }
+    func display(_ frame:DeskFrame) {
+        let first=latest==nil,previous=noPicture
+        darkFrames=frame.black ? darkFrames+1 : 0
+        noPicture=darkFrames>=4
+        canClick=frame.allowsClicks
+        if noPicture || !canClick { control=false;nextClick=nil }
+        let image=UIImage(cgImage:frame.pixels,scale:1,orientation:.up)
+        latest=image
+        SCNTransaction.begin()
+        SCNTransaction.disableActions=true
+        let height=plane.width*image.size.height/image.size.width
+        if abs(plane.height-height)>0.00001 { plane.height=height }
+        plane.firstMaterial?.diffuse.contents=image
+        screen.isHidden=preview
+        SCNTransaction.commit()
+        if preview { for v in previews { v.image=image } }
+        if first || previous != noPicture { status() }
+    }
     private func request() {
         receive(16) { desk,challenge in
             guard let key=desk.key,let c=desk.connection else { return }
@@ -110,18 +158,24 @@ final class Desk {
                 let length=header.reduce(0){$0*256+Int($1)}
                 guard length>29,length<=3000000 else { desk.fail();return }
                 desk.receive(length) { desk,body in
-                    guard let box=try? AES.GCM.SealedBox(combined:body),
-                          let data=try? AES.GCM.open(box,using:key,authenticating:challenge+packet.prefix(12)),
-                          let image=UIImage(data:Data(data.dropFirst())),image.size.width>0 else { desk.fail();return }
-                    desk.deadline=CACurrentMediaTime()+5
-                    desk.canClick=data.first==1
-                    desk.plane.height=desk.plane.width*image.size.height/image.size.width
-                    desk.plane.firstMaterial?.diffuse.contents=image
-                    if desk.screen.isHidden {
-                        desk.screen.isHidden=false
-                        desk.message=desk.canClick ? "Экран подключён · клики выключены" : "Экран подключён · только просмотр"
+                    let token=desk.revision
+                    let aad=challenge+packet.prefix(12)
+                    desk.decoder.async { [weak desk] in
+                        let frame:DeskFrame?=autoreleasepool {
+                            guard let box=try? AES.GCM.SealedBox(combined:body),
+                                  let data=try? AES.GCM.open(box,using:key,authenticating:aad) else { return nil }
+                            return DeskFrame(data)
+                        }
+                        DispatchQueue.main.async { [weak desk] in
+                            guard let desk,desk.revision==token,desk.connection != nil else { return }
+                            guard let frame else {
+                                desk.stop();desk.message="Ошибка расшифровки или чтения JPEG";return
+                            }
+                            desk.deadline=CACurrentMediaTime()+5
+                            desk.display(frame)
+                            desk.request()
+                        }
                     }
-                    desk.request()
                 }
             }
         }

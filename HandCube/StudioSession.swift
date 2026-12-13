@@ -290,6 +290,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
             eyeImages[i].contentMode = .scaleAspectFit
             eyeContainers[i].addSubview(ambientViews[i])
             eyeContainers[i].addSubview(eyeImages[i])
+            eyeImages[i].addSubview(desk.previews[i])
             eyeImages[i].addSubview(skeletonViews[i])
             let hud=defenseHUD[i];hud.textColor = .white;Orbit.hud(hud)
             hud.font = .systemFont(ofSize:12,weight:.semibold);hud.textAlignment = .center;hud.isHidden=true

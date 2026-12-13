@@ -31,7 +31,8 @@ final class Workspace {
         case "desktop":
             return [[("scanPC","Сканировать QR"),("stopPC","Отключить")],
                     [("centerPC","Перед собой"),("smallerPC","Меньше"),("largerPC","Больше")],
-                    [("controlPC","Клики щипком"),("gameHide","Скрыть меню")]]
+                    [("controlPC","Клики щипком"),("gameHide","Скрыть меню")],
+                    [("previewPC","Прямой просмотр ↔ 3D")]]
         case "home":
             return [[("game","Песочница"),("draw","Рисование"),("defense","Защита комнаты")],
                     [("remoteCar","Машинка"),("helicopter","Вертолёт"),("nightVision",nightVision ? "Камера" : "LiDAR")],
