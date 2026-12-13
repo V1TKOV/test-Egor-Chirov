@@ -44,6 +44,9 @@ struct ModelLibrary:View {
             let url=try job.commit(path)
             files=ModelShelf.files
             status="Добавлено · "+ModelShelf.name(url)
+            if let first=job.skipped.first {
+                status+="\nПропущены ссылки или повторы (\(job.skipped.count)) · \(first.prefix(90))"
+            }
         } catch { issue=error.localizedDescription }
         pending=nil
     }

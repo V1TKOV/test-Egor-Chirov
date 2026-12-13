@@ -7,9 +7,20 @@ enum ImportIssue: String, LocalizedError {
     case large="До 40 МБ на файл, до 160 МБ и 1024 записей после распаковки."
     case archive="Не удалось распаковать ZIP. Проверь, что архив целый и без пароля."
     case missing="В архиве нет OBJ или USDZ. Если модель внутри другого ZIP, выбери внутренний архив."
-    case unsafe="Архив содержит недопустимые пути, ссылки или повторяющиеся файлы."
     case clipboard="Скопируй один файл USDZ, OBJ или ZIP в приложении «Файлы»."
     var errorDescription:String? { rawValue }
+}
+
+enum EntryIssue:LocalizedError {
+    case path(String),link(String),conflict(String),damaged(String)
+    var errorDescription:String? {
+        switch self {
+        case .path(let name): return "Недопустимый путь к файлу «\(name.prefix(150))»."
+        case .link(let name): return "«\(name.prefix(150))» — ссылка. Добавь в ZIP сам файл модели."
+        case .conflict(let name): return "Путь «\(name.prefix(150))» занят другим файлом или папкой."
+        case .damaged(let name): return "Не удалось распаковать «\(name.prefix(150))». Проверь целостность ZIP и отсутствие пароля."
+        }
+    }
 }
 
 enum ModelShelf {
@@ -40,7 +51,7 @@ enum ModelShelf {
 // becomes visible in the library in one move; cancelling drops the staging folder.
 final class ModelImport:Identifiable {
     let id=UUID()
-    private let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    private let folder=ModelShelf.directory.appendingPathComponent(".import-"+UUID().uuidString,isDirectory:true)
     private var payload:URL { folder.appendingPathComponent("files",isDirectory:true) }
     private(set) var models=[String]()
     static let limit=40*1024*1024
@@ -50,13 +61,28 @@ final class ModelImport:Identifiable {
         return job
     }
     deinit { try? FileManager.default.removeItem(at:folder) }
+    private(set) var skipped=[String]()
+    private var originalName:String?
+    // Validate relative components before appending. Do not compare absolute
+    // sandbox paths: iOS can expose aliases for the same temporary directory.
+    static func relativePath(_ raw:String) throws -> String {
+        let path=raw.replacingOccurrences(of:"\\",with:"/")
+        guard !path.hasPrefix("/"),!path.contains("\0"),path.utf8.count<=4096 else { throw EntryIssue.path(raw) }
+        var result=[String]()
+        for part in path.split(separator:"/") {
+            if part=="." { continue }
+            guard part != "..",part.utf8.count<=255,result.count<32,
+                  !(result.isEmpty && part.dropFirst().first==":") else { throw EntryIssue.path(raw) }
+            result.append(String(part))
+        }
+        guard !result.isEmpty else { throw EntryIssue.path(raw) }
+        return result.joined(separator:"/")
+    }
     static func destination(_ path:String,in root:URL) throws -> URL {
-        let components=path.components(separatedBy:"/")
-        guard components.count<=32,!path.contains(":"),!path.contains("\\"),
-              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }) else { throw ImportIssue.unsafe }
-        let url=root.appendingPathComponent(path).standardizedFileURL
-        guard url.path.hasPrefix(root.standardizedFileURL.path+"/") else { throw ImportIssue.unsafe }
-        return url
+        let clean=try relativePath(path)
+        return clean.split(separator:"/").reduce(root) {
+            $0.appendingPathComponent(String($1),isDirectory:false)
+        }
     }
     private func read(_ file:URL) throws {
         let access=file.startAccessingSecurityScopedResource()
@@ -70,9 +96,13 @@ final class ModelImport:Identifiable {
         if ext=="zip" {
             do { try unpack(file) }
             catch let issue as ImportIssue { throw issue }
+            catch let issue as EntryIssue { throw issue }
             catch { throw ImportIssue.archive }
         } else {
-            try FileManager.default.copyItem(at:file,to:Self.destination(file.lastPathComponent,in:payload))
+            // The provider's display name never becomes a path inside the package.
+            originalName=file.deletingPathExtension().lastPathComponent
+            let local="model."+ext
+            try FileManager.default.copyItem(at:file,to:payload.appendingPathComponent(local))
             models=[file.lastPathComponent]
         }
     }
@@ -83,39 +113,56 @@ final class ModelImport:Identifiable {
         var remaining=Self.limit*4
         for (i,entry) in zip.enumerated() {
             guard i<1024 else { throw ImportIssue.large }
-            if entry.type == .directory { continue }
-            guard entry.type == .file else { throw ImportIssue.unsafe }
-            var path=entry.path.replacingOccurrences(of:"\\",with:"/")
-            while path.hasPrefix("./") { path.removeFirst(2) }
-            let url=try Self.destination(path,in:payload)
-            if path.hasPrefix("__MACOSX/") || url.lastPathComponent.hasPrefix("._") { continue }
-            let ext=url.pathExtension.lowercased()
+            let raw=entry.path.replacingOccurrences(of:"\\",with:"/")
+            let parts=raw.split(separator:"/")
+            guard entry.type != .directory,!raw.hasSuffix("/"),let name=parts.last,
+                  !name.hasPrefix("._"),!parts.contains("__MACOSX") else { continue }
+            let ext=(String(name) as NSString).pathExtension.lowercased()
             guard allowed.contains(ext) else { continue }
+            guard entry.type == .file else { skipped.append(raw);continue }
+            var path=try Self.relativePath(raw)
+            var url=try Self.destination(path,in:payload)
             guard entry.uncompressedSize<=UInt64(min(Self.limit,remaining)) else { throw ImportIssue.large }
             let size=Int(entry.uncompressedSize)
             guard size>0 else { continue }
-            try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
-            guard !fm.fileExists(atPath:url.path) else { throw ImportIssue.unsafe }
             var data=Data()
-            let crc=try zip.extract(entry) { chunk in
-                guard chunk.count<=size-data.count else { throw ImportIssue.large }
-                data.append(chunk)
-            }
-            guard data.count==size,crc==entry.checksum else { throw ImportIssue.archive }
-            try data.write(to:url,options:.withoutOverwriting)
+            do {
+                let crc=try zip.extract(entry) { chunk in
+                    guard chunk.count<=size-data.count else { throw ImportIssue.large }
+                    data.append(chunk)
+                }
+                guard data.count==size,crc==entry.checksum else { throw EntryIssue.damaged(path) }
+            } catch let issue as ImportIssue { throw issue }
+              catch { throw EntryIssue.damaged(path) }
             remaining-=size
+            do { try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true) }
+            catch { throw EntryIssue.conflict(path) }
+            if fm.fileExists(atPath:url.path) {
+                if let previous=try? Data(contentsOf:url,options:.mappedIfSafe),previous==data { continue }
+                if !ModelShelf.formats.contains(ext) { skipped.append(path);continue }
+                let base=(path as NSString).deletingPathExtension
+                var n=2
+                repeat {
+                    path=base+" (\(n))."+ext
+                    url=try Self.destination(path,in:payload)
+                    n+=1
+                } while fm.fileExists(atPath:url.path)
+            }
+            try data.write(to:url,options:.withoutOverwriting)
             if ModelShelf.formats.contains(ext) { models.append(path) }
         }
+        if models.isEmpty,let link=skipped.first { throw EntryIssue.link(link) }
         guard !models.isEmpty else { throw ImportIssue.missing }
         models.sort { $0.localizedStandardCompare($1) == .orderedAscending }
     }
     func commit(_ choice:String,library:URL=ModelShelf.directory) throws -> URL {
         guard models.contains(choice) else { throw ImportIssue.missing }
-        let model=try Self.destination(choice,in:payload)
+        let stored=originalName==nil ? choice : "model."+(choice as NSString).pathExtension.lowercased()
+        let model=try Self.destination(stored,in:payload)
         let fm=FileManager.default
         try fm.createDirectory(at:library,withIntermediateDirectories:true)
-        try choice.write(to:folder.appendingPathComponent("model.txt"),atomically:true,encoding:.utf8)
-        let raw=model.deletingPathExtension().lastPathComponent.trimmingCharacters(in:CharacterSet(charactersIn:". "))
+        try stored.write(to:folder.appendingPathComponent("model.txt"),atomically:true,encoding:.utf8)
+        let raw=(originalName ?? model.deletingPathExtension().lastPathComponent).trimmingCharacters(in:CharacterSet(charactersIn:". "))
         var base=String(raw.prefix(50))
         while base.utf8.count>175 { base.removeLast() }
         if base.isEmpty { base="Model" }

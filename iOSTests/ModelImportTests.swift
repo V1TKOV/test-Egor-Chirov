@@ -36,10 +36,40 @@ final class ModelImportTests:XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath:dir.deletingLastPathComponent().appendingPathComponent("images/paint.png").path))
         XCTAssertFalse(try Assembly.load(file).parts.isEmpty)
     }
+    func testContainerAliasAndNames() throws {
+        let storage=root.appendingPathComponent("Storage",isDirectory:true)
+        let alias=root.appendingPathComponent("Alias",isDirectory:true)
+        try FileManager.default.createDirectory(at:storage,withIntermediateDirectories:true)
+        try FileManager.default.createSymbolicLink(at:alias,withDestinationURL:storage)
+        let file=root.appendingPathComponent("V8 двигатель #1.usdz")
+        let bytes=Data([1,2,3])
+        try bytes.write(to:file)
+        let job=try ModelImport.prepare(file)
+        let target=try job.commit(file.lastPathComponent,library:alias)
+        let viaStorage=storage.appendingPathComponent(target.lastPathComponent)
+        XCTAssertEqual(ModelShelf.name(target),file.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf:ModelShelf.resolve(viaStorage)),bytes)
+        XCTAssertEqual(try Data(contentsOf:ModelShelf.resolve(target)),bytes)
+    }
+    func testArchivePathVariantsAndDuplicates() throws {
+        let zip=root.appendingPathComponent("Models.zip")
+        try XCTUnwrap(Data(base64Encoded:"UEsDBBQAAAAIAMZsjV1DvrfoAwAAAAEAAAARAAAALi9raXQvLy4vcGFydC5vYmpLBABQSwMEFAAAAAgAxmyNXUO+t+gDAAAAAQAAAAwAAABraXQvcGFydC5vYmpLBABQSwMEFAAAAAgAxmyNXfnvvnEDAAAAAQAAAAwAAABraXRccGFydC5vYmpLAgBQSwMEFAAAAAgAxmyNXeLWiA0IAAAABgAAABAAAABraXQvLi4vLkRTX1N0b3Jly0zPyy9KBQBQSwMEFAAAAAgAxmyNXeLWiA0IAAAABgAAABMAAABfX01BQ09TWC8uX3BhcnQub2Jqy0zPyy9KBQBQSwMEFAAAAAgAxmyNXfGGbHoFAAAAAwAAAAsAAABraXQvbWFwLnBuZ8vPSwUAUEsDBBQAAAAIAMZsjV1misoRBQAAAAMAAAANAAAAa2l0Ly4vbWFwLnBuZyspzwcAUEsBAhQDFAAAAAgAxmyNXUO+t+gDAAAAAQAAABEAAAAAAAAAAAAAAIABAAAAAC4va2l0Ly8uL3BhcnQub2JqUEsBAhQDFAAAAAgAxmyNXUO+t+gDAAAAAQAAAAwAAAAAAAAAAAAAAIABMgAAAGtpdC9wYXJ0Lm9ialBLAQIUAxQAAAAIAMZsjV35775xAwAAAAEAAAAMAAAAAAAAAAAAAACAAV8AAABraXRccGFydC5vYmpQSwECFAMUAAAACADGbI1d4taIDQgAAAAGAAAAEAAAAAAAAAAAAAAAgAGMAAAAa2l0Ly4uLy5EU19TdG9yZVBLAQIUAxQAAAAIAMZsjV3i1ogNCAAAAAYAAAATAAAAAAAAAAAAAACAAcIAAABfX01BQ09TWC8uX3BhcnQub2JqUEsBAhQDFAAAAAgAxmyNXfGGbHoFAAAAAwAAAAsAAAAAAAAAAAAAAIAB+wAAAGtpdC9tYXAucG5nUEsBAhQDFAAAAAgAxmyNXWaKyhEFAAAAAwAAAA0AAAAAAAAAAAAAAIABKQEAAGtpdC8uL21hcC5wbmdQSwUGAAAAAAcABwCmAQAAWQEAAAAA")).write(to:zip)
+        let job=try ModelImport.prepare(zip)
+        XCTAssertEqual(Set(job.models),Set(["kit/part.obj","kit/part (2).obj"]))
+        XCTAssertEqual(job.skipped,["kit/map.png"])
+        let target=try job.commit("kit/part (2).obj",library:root)
+        XCTAssertEqual(try String(contentsOf:ModelShelf.resolve(target),encoding:.utf8),"b")
+    }
+    func testRootBoundaries() throws {
+        for path in ["../a.obj","/a.obj","kit/../../a.obj","C:\\models\\a.obj","..\\outside.obj"] {
+            XCTAssertThrowsError(try ModelImport.destination(path,in:root))
+        }
+        XCTAssertEqual(try ModelImport.relativePath(".//kit/./B\\model.obj"),"kit/B/model.obj")
+    }
     func testRejectsUnsafeAndBrokenArchives() throws {
         let zip=root.appendingPathComponent("Kit.zip")
         try XCTUnwrap(Data(base64Encoded:"UEsDBBQAAAAIAMNqjV2IkFKiRAAAAF8AAAANAAAALi4vZXNjYXBlLm9iasstycnJTFJIyk+p1MstyeHKBzO5yhQMQBBIG0JpAxCLq6wEwi1B8Ay5SotTgVoViktSU3O40hQM9Q0VjPSNFIz1jbkAUEsBAhQDFAAAAAgAw2qNXYiQUqJEAAAAXwAAAA0AAAAAAAAAAAAAAIABAAAAAC4uL2VzY2FwZS5vYmpQSwUGAAAAAAEAAQA7AAAAbwAAAAAA")).write(to:zip)
-        XCTAssertThrowsError(try ModelImport.prepare(zip)) { XCTAssertEqual($0 as? ImportIssue,.unsafe) }
+        XCTAssertThrowsError(try ModelImport.prepare(zip)) { XCTAssertTrue($0 is EntryIssue) }
         try Data([0,1,2]).write(to:zip)
         XCTAssertThrowsError(try ModelImport.prepare(zip))
     }
