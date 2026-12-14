@@ -74,15 +74,15 @@ function finish(message){
 stop.onclick=()=>finish('Показ остановлен. Для нового сеанса запусти скрипт заново.');
 window.addEventListener('pagehide',()=>{if(stream)finish('Показ остановлен')});
 async function publish(source,w,h){
-  if(ended||active||!w||!h||performance.now()-last<75)return;
+  if(ended||active||!w||!h||performance.now()-last<38)return;
   active=true;last=performance.now();
   try {
-    const s=Math.min(1,1440/w,900/h);
+    const s=Math.min(1,__WIDTH__/w,(__WIDTH__*0.75)/h);
     const width=Math.max(1,Math.round(w*s)),height=Math.max(1,Math.round(h*s));
     if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
     ctx.drawImage(source,0,0,width,height);
     canvas.hidden=false;
-    const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.79));
+    const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.68));
     if(ended)return;
     if(!jpeg)throw Error();
     const response=await fetch('/frame/'+key,{method:'POST',body:jpeg,cache:'no-store',headers:{'X-Request-QR':qrURL||paired?'0':'1'}});
@@ -102,11 +102,11 @@ async function publish(source,w,h){
 async function pump(track){
   if(typeof MediaStreamTrackProcessor!=='undefined'){
     try{
-      reader=new MediaStreamTrackProcessor({track}).readable.getReader();
+      reader=new MediaStreamTrackProcessor({track,maxBufferSize:1}).readable.getReader();
       while(!ended){
         const {done,value}=await reader.read();
         if(done)break;
-        try{await publish(value,value.displayWidth,value.displayHeight)}finally{value.close()}
+        try{void publish(value,value.displayWidth,value.displayHeight)}finally{value.close()}
       }
       return;
     }catch(e){if(ended)return}
@@ -115,13 +115,13 @@ async function pump(track){
   await video.play();
   while(!ended){
     await publish(video,video.videoWidth,video.videoHeight);
-    await new Promise(resolve=>setTimeout(resolve,80));
+    await new Promise(resolve=>setTimeout(resolve,42));
   }
 }
 start.onclick=async()=>{
   start.disabled=true;
   try{
-    stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:15,max:20}},audio:false});
+    stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:24,max:30}},audio:false});
     const track=stream.getVideoTracks()[0];
     track.onmute=()=>finish("Показ приостановлен системой. Запусти команду заново.");
     track.onended=()=>finish('Показ завершён.');
@@ -144,7 +144,10 @@ start.onclick=async()=>{
 
 class BrowserScreen:
     """A consented browser share on loopback. Never serve frames over HTTP."""
-    def __init__(self):
+    native = False
+
+    def __init__(self, width=960):
+        self.width = width
         self.token = secrets.token_urlsafe(32)
         self.pair_png = None
         self.connected = False
@@ -166,7 +169,10 @@ class BrowserScreen:
                 if self.headers.get("Host") != source.host or self.path != "/":
                     self.send_error(404)
                     return
-                page = BROWSER_PAGE.encode()
+                if source.native:
+                    page = portal_page(source.control, source.virtual).encode()
+                else:
+                    page = BROWSER_PAGE.replace("__WIDTH__", str(source.width)).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
@@ -186,7 +192,9 @@ class BrowserScreen:
                     return
                 if secrets.compare_digest(self.path, "/stop/" + source.token):
                     source.stop()
-                elif secrets.compare_digest(self.path, "/frame/" + source.token):
+                elif source.native and secrets.compare_digest(self.path, "/state/" + source.token):
+                    pass
+                elif not source.native and secrets.compare_digest(self.path, "/frame/" + source.token):
                     try:
                         size = int(self.headers.get("Content-Length", "0"))
                         if not 0 < size <= 2_900_000:
@@ -234,7 +242,7 @@ class BrowserScreen:
 
     def launch(self):
         url = "http://" + self.host + "/#" + self.token
-        print("Выбери экран в браузере. Если вкладка не открылась, открой на этом ноутбуке:", url, flush=True)
+        print("Если вкладка не открылась, открой на этом ноутбуке:", url, flush=True)
         webbrowser.open(url, new=2)
         self.ready.wait()
         if self.stopped.is_set():
@@ -242,7 +250,7 @@ class BrowserScreen:
 
     def submit(self, jpeg):
         with Image.open(io.BytesIO(jpeg), formats=["JPEG"]) as image:
-            if image.width > 1440 or image.height > 900:
+            if image.width > 1440 or image.height > 1080:
                 raise ValueError
             image.draft("RGB", (160, 90))
             dark = max(hi for _, hi in image.convert("RGB").getextrema()) <= 5
@@ -286,6 +294,245 @@ def read_exact(client, size):
     return bytes(buf)
 
 
+def portal_page(control, virtual):
+    title = "Дополнительный экран" if virtual else "Экран ноутбука"
+    mode = "Клики разрешены в Zorin. Включи «Клики щипком» на iPhone." if control else "Только просмотр."
+    return BROWSER_PAGE.split("<small>")[0] + f"""<body class="sharing"><small>HANDPANEL / PIPEWIRE</small>
+<h1>{title}</h1><div>{mode}</div>
+<button id="stop">Остановить показ</button>
+<p id="info">Подготовка подключения…</p>
+<div id="connection"><section id="pair" hidden><b>Подключить iPhone</b>
+<img id="code" alt="QR для HandPanel">
+<span>Сканируй код в «Экран ПК». Не показывай его другим.</span></section></div>""" + """
+<script>
+const key=location.hash.slice(1);
+const pair=document.querySelector('#pair'),info=document.querySelector('#info'),code=document.querySelector('#code');
+let ended=false,url=null;
+function hide(){pair.hidden=true;code.removeAttribute('src');if(url)URL.revokeObjectURL(url);url=null}
+function stop(){
+  if(ended)return;
+  ended=true;hide();document.querySelector('#stop').hidden=true;
+  navigator.sendBeacon('/stop/'+key,'');info.textContent='Показ остановлен.';
+}
+document.querySelector('#stop').onclick=stop;
+window.addEventListener('pagehide',stop);
+async function poll(){
+  if(ended)return;
+  try{
+    const response=await fetch('/state/'+key,{method:'POST',headers:{'X-Request-QR':url?'0':'1'},cache:'no-store'});
+    if(!response.ok)throw Error();
+    if(ended)return;
+    if(response.headers.get('X-Connected')==='1'){
+      hide();info.textContent='iPhone подключён. Оставь вкладку открытой.';
+    }else if(response.status===200&&!url){
+      const png=await response.blob();if(ended)return;
+      url=URL.createObjectURL(png);code.src=url;pair.hidden=false;
+      info.textContent='Экран выбран. Жду подключения iPhone.';
+    }
+    setTimeout(poll,500);
+  }catch(e){stop()}
+}
+poll();
+</script></html>"""
+
+
+
+class PortalScreen(BrowserScreen):
+    """One user-selected PipeWire stream; pointer events use the same portal session."""
+    native = True
+    BUS = "org.freedesktop.portal.Desktop"
+    PATH = "/org/freedesktop/portal/desktop"
+    CAST = "org.freedesktop.portal.ScreenCast"
+    REMOTE = "org.freedesktop.portal.RemoteDesktop"
+
+    def __init__(self, virtual, control, width):
+        super().__init__(width)
+        self.virtual = virtual
+        self.control = control
+        self.session = self.pipe = self.fd = self.worker = None
+        self.logical = None
+        self.failure = None
+
+    def dbus(self, interface, method, args, path=None):
+        return self.bus.call_sync(self.BUS, path or self.PATH, interface, method, args,
+                                  None, self.Gio.DBusCallFlags.NONE, 5000, None).unpack()
+
+    def request(self, interface, method, signature, inputs=(), **options):
+        V, Gio = self.GLib.Variant, self.Gio
+        token = "hp" + secrets.token_hex(12)
+        sender = self.bus.get_unique_name()[1:].replace(".", "_")
+        expected = self.PATH + "/request/" + sender + "/" + token
+        options["handle_token"] = V("s", token)
+        response = []
+
+        def received(bus, sender, path, iface, name, params, *unused):
+            response.append(params.unpack())
+
+        sub = self.bus.signal_subscribe(self.BUS, "org.freedesktop.portal.Request",
+                                        "Response", expected, None, Gio.DBusSignalFlags.NONE, received)
+        try:
+            path, = self.dbus(interface, method, V(signature, inputs + (options,)))
+            if path != expected:
+                raise RuntimeError("Портал не поддерживает этот способ подключения.")
+            until = time.monotonic() + 120
+            while not response:
+                if time.monotonic() > until:
+                    raise RuntimeError("Истекло время выбора экрана.")
+                self.GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            code, result = response[0]
+            if code:
+                raise RuntimeError("Показ отменён или недоступен. Для обычного просмотра используй --browser.")
+            return result
+        finally:
+            self.bus.signal_unsubscribe(sub)
+
+    def open_portal(self):
+        # Zorin installs PyGObject for the distribution Python. A venv made
+        # with that interpreter can use the distro bindings without pip builds.
+        if "/usr/lib/python3/dist-packages" not in sys.path:
+            sys.path.append("/usr/lib/python3/dist-packages")
+        try:
+            import gi
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gio, GLib, Gst
+        except (ImportError, ValueError) as exc:
+            raise RuntimeError("Нужны python3-gi и gir1.2-gstreamer-1.0 для системного Python.") from exc
+        self.Gio, self.GLib, self.Gst = Gio, GLib, Gst
+        Gst.init(None)
+        if not Gst.ElementFactory.find("pipewiresrc"):
+            raise RuntimeError("Установи gstreamer1.0-pipewire.")
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        V = GLib.Variant
+
+        def property_value(name):
+            return self.dbus("org.freedesktop.DBus.Properties", "Get", V("(ss)", (self.CAST, name)))[0]
+
+        source_type = 4 if self.virtual else 1
+        if not property_value("AvailableSourceTypes") & source_type:
+            raise RuntimeError("Этот портал не поддерживает выбранный тип экрана. Повтори без --virtual.")
+        interface = self.REMOTE if self.control else self.CAST
+        self.session = self.request(interface, "CreateSession", "(a{sv})",
+                                    session_handle_token=V("s", "handpanel"+secrets.token_hex(8)))["session_handle"]
+        self.closed_sub = self.bus.signal_subscribe(
+            self.BUS, "org.freedesktop.portal.Session", "Closed", self.session, None,
+            Gio.DBusSignalFlags.NONE, lambda *args: self.stop())
+        if self.control:
+            self.request(interface, "SelectDevices", "(oa{sv})", (self.session,), types=V("u", 2))
+        opts = {"types": V("u", source_type), "multiple": V("b", False)}
+        if property_value("AvailableCursorModes") & 2:
+            opts["cursor_mode"] = V("u", 2)
+        self.request(self.CAST, "SelectSources", "(oa{sv})", (self.session,), **opts)
+        print("Разреши показ экрана в окне Zorin OS.", flush=True)
+        result = self.request(interface, "Start", "(osa{sv})", (self.session, ""))
+        streams = result.get("streams", [])
+        if len(streams) != 1:
+            raise RuntimeError("Нужно выбрать один экран.")
+        self.node, props = streams[0]
+        if self.virtual and props.get("source_type", 4) != 4:
+            raise RuntimeError("Портал не создал отдельный монитор.")
+        self.logical = props.get("size")
+        self.control = bool(self.control and result.get("devices", 0) & 2)
+        if not self.control:
+            print("Режим просмотра без управления указателем.")
+        reply, fds = self.bus.call_with_unix_fd_list_sync(
+            self.BUS, self.PATH, self.CAST, "OpenPipeWireRemote", V("(oa{sv})", (self.session, {})),
+            None, Gio.DBusCallFlags.NONE, 5000, None, None)
+        self.fd = fds.get(reply.unpack()[0])
+        self.start_capture(f"pipewiresrc fd={self.fd} path={int(self.node)} do-timestamp=true")
+
+    def start_capture(self, source):
+        Gst = self.Gst
+        w,h = self.logical or (1280, 720)
+        scale = min(self.width / w, self.width * 0.75 / h, 1.0)
+        dims = f"width={max(2,int(w*scale/2)*2)},height={max(2,int(h*scale/2)*2)}"
+        self.pipe = Gst.parse_launch(
+            source + " name=input ! queue max-size-buffers=1 leaky=downstream ! videorate drop-only=true max-rate=24 "
+            "! videoscale add-borders=false ! videoconvert ! video/x-raw,format=I420,pixel-aspect-ratio=1/1," + dims +
+            " ! jpegenc quality=68 ! appsink name=output max-buffers=1 drop=true sync=false")
+        self.sink = self.pipe.get_by_name("output")
+        if self.pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("Не удалось включить захват через PipeWire.")
+        self.worker = threading.Thread(target=self.pump, daemon=True)
+        self.worker.start()
+
+    def pump(self):
+        try:
+            bus = self.pipe.get_bus()
+            while not self.stopped.is_set():
+                if self.GLib.MainContext.default().pending():
+                    self.GLib.MainContext.default().iteration(False)
+                msg = bus.pop_filtered(self.Gst.MessageType.ERROR | self.Gst.MessageType.EOS)
+                if msg:
+                    if msg.type == self.Gst.MessageType.ERROR:
+                        raise RuntimeError(msg.parse_error()[0].message)
+                    break
+                sample = self.sink.emit("try-pull-sample", 100_000_000)
+                if sample:
+                    if not self.logical:
+                        caps = self.pipe.get_by_name("input").get_static_pad("src").get_current_caps()
+                        structure = caps.get_structure(0)
+                        self.logical = (structure.get_value("width"), structure.get_value("height"))
+                    buffer = sample.get_buffer()
+                    self.submit(buffer.extract_dup(0, buffer.get_size()))
+        except Exception as exc:
+            self.failure = str(exc)
+            print("Ошибка PipeWire:", exc, flush=True)
+        finally:
+            self.stop()
+
+    def launch(self):
+        self.open_portal()
+        if not self.ready.wait(15) or self.stopped.is_set():
+            raise RuntimeError(self.failure or "Нет кадра PipeWire. Попробуй --browser без --control.")
+        super().launch()
+
+    def read_jpeg(self):
+        # PipeWire can stop emitting buffers for a static desktop. The session
+        # Closed signal, EOS and error bus remain active during that interval.
+        with self.lock:
+            if self.stopped.is_set() or not self.latest:
+                raise EOFError
+            return self.latest
+
+    def size(self):
+        return self.logical
+
+    def click(self, x, y):
+        if not self.control or self.stopped.is_set():
+            return
+        V = self.GLib.Variant
+        try:
+            self.dbus(self.REMOTE, "NotifyPointerMotionAbsolute",
+                      V("(oa{sv}udd)", (self.session, {}, self.node, float(x), float(y))))
+            for pressed in (1, 0):
+                self.dbus(self.REMOTE, "NotifyPointerButton",
+                          V("(oa{sv}iu)", (self.session, {}, 272, pressed)))
+        except self.GLib.Error as exc:
+            print("Портал отключил клики:", exc)
+            self.control = False
+
+    def __exit__(self, *args):
+        self.stop()
+        if self.worker:
+            self.worker.join(2)
+        if self.pipe:
+            self.pipe.set_state(self.Gst.State.NULL)
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+        if self.session:
+            self.bus.signal_unsubscribe(self.closed_sub)
+            try:
+                self.dbus("org.freedesktop.portal.Session", "Close", None, path=self.session)
+            except self.GLib.Error:
+                pass
+        super().__exit__(*args)
+
+
+
 def choose_monitor(capture, number):
     monitors = capture.monitors[1:]
     if not monitors:
@@ -314,7 +561,8 @@ def pattern(frame):
 
 
 class Screen:
-    def __init__(self, capture, monitor, primary):
+    def __init__(self, capture, monitor, primary, width=960):
+        self.width = width
         self.capture = capture
         self.monitor = monitor
         self.can_retry = primary and sys.platform == "win32"
@@ -341,7 +589,7 @@ class Screen:
             self.use_pillow = not self.use_pillow
             print("Ошибка захвата. Пробую другой способ:", exc)
             image = self.grab()
-        image.thumbnail((1440, 900), Image.Resampling.BILINEAR)
+        image.thumbnail((self.width, self.width*3//4), Image.Resampling.BILINEAR)
         dark = max(hi for _, hi in image.getextrema()) <= 5
         self.black = self.black + 1 if dark else 0
         if self.frame == 1:
@@ -357,14 +605,17 @@ class Screen:
 
     def read_jpeg(self):
         buf = io.BytesIO()
-        self.read().save(buf, "JPEG", quality=76)
+        self.read().save(buf, "JPEG", quality=68)
         return buf.getvalue()
 
 
 def stream(client, aes, screen, mouse):
-    client.settimeout(4)
+    client.settimeout(18)
+    if client.family in (socket.AF_INET, socket.AF_INET6):
+        client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     paired = False
     while True:
+        started = time.monotonic()
         challenge = secrets.token_bytes(16)
         client.sendall(challenge)
         request = read_exact(client, 36)
@@ -375,6 +626,8 @@ def stream(client, aes, screen, mouse):
                 screen.paired()
             print("Подключено. Трансляция активна. Ctrl+C для остановки.")
             paired = True
+        if isinstance(screen, PortalScreen) and not screen.control:
+            mouse = None
         if mouse and not screen.black and 0 <= x <= 1 and 0 <= y <= 1:
             width, height = mouse.size()
             mouse.click(round(x * (width - 1)), round(y * (height - 1)))
@@ -383,7 +636,10 @@ def stream(client, aes, screen, mouse):
         payload = bytes([int(mouse is not None)]) + jpeg
         packet = nonce + aes.encrypt(nonce, payload, challenge + request[:12])
         client.sendall(struct.pack("!I", len(packet)) + packet)
-        time.sleep(0.075)
+        # Include network and capture time in the frame budget.
+        delay = 1/24 - (time.monotonic() - started)
+        if delay > 0:
+            time.sleep(delay)
 
 
 def main():
@@ -395,10 +651,16 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--browser", action="store_true", help="share a screen via a local browser tab (Wayland)")
     mode.add_argument("--mss", action="store_true", help="native screen capture (X11)")
+    mode.add_argument("--portal", action="store_true", help="Zorin system screen picker and PipeWire")
+    parser.add_argument("--virtual", action="store_true", help="request an extended desktop via the Linux portal")
+    parser.add_argument("--width", type=int, choices=(720, 960, 1280, 1440), default=960)
     args = parser.parse_args()
     wayland = sys.platform.startswith("linux") and (
         os.getenv("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.getenv("WAYLAND_DISPLAY")))
-    browser = args.browser or (wayland and not args.mss and not args.test)
+    portal = args.portal or args.virtual or (args.control and (wayland or args.browser) and not args.mss)
+    if portal and (not sys.platform.startswith("linux") or args.mss or args.monitor is not None or args.test):
+        parser.error("Для портала нужен Linux, без --mss, --monitor или --test.")
+    browser = not portal and (args.browser or (wayland and not args.mss and not args.test))
     if browser and (args.test or args.control or args.monitor is not None):
         parser.error("В режиме браузера выбери экран в системном окне. Доступен только просмотр.")
 
@@ -407,11 +669,18 @@ def main():
     if not any(args.ip in ipaddress.ip_network(net) for net in
                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
         parser.error("Use the private IPv4 address of your Wi-Fi network")
-    source = BrowserScreen() if browser else (nullcontext() if args.test else mss.mss())
+    if portal:
+        source = PortalScreen(args.virtual, args.control, args.width)
+        browser = True  # The local browser page still owns QR and Stop.
+    else:
+        source = BrowserScreen(args.width) if browser else (nullcontext() if args.test else mss.mss())
     with socket.socket() as server, source as capture:
         server.bind((str(args.ip), 0))
         if browser:
-            capture.launch()
+            try:
+                capture.launch()
+            except Exception as exc:
+                parser.error(f"Не удалось начать показ. {exc}")
             server.settimeout(0.5)
         elif args.test:
             print("Тестовые полосы. Захват экрана отключён.")
@@ -422,7 +691,9 @@ def main():
             except ValueError as exc:
                 parser.error(str(exc))
         mouse = None
-        if args.control:
+        if portal:
+            mouse = capture if capture.control else None
+        elif args.control:
             if not primary:
                 parser.error("Клики доступны только на основном мониторе")
             import pyautogui as mouse
@@ -448,7 +719,7 @@ def main():
                     continue
             with client:
                 try:
-                    screen = capture if browser else Screen(capture, monitor, primary)
+                    screen = capture if browser else Screen(capture, monitor, primary, args.width)
                     stream(client, AESGCM(key), screen, mouse)
                 except mss.exception.ScreenShotError as exc:
                     print("Не удалось получить кадр:", exc)
