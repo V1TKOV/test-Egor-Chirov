@@ -24,26 +24,47 @@ BROWSER_PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HandPanel · Экран ПК</title>
 <style>
-body{color:#f5f5fb;background:#11121b;font:17px/1.5 system-ui;max-width:720px;margin:7vh auto;padding:0 24px}
+body.sharing>p:first-of-type{display:none}
+body.sharing{margin:2vh auto}
+body.sharing h1{font-size:25px;display:inline-block;margin:0 16px 0 0}
+body.sharing small{display:block;margin-bottom:8px}
+body{color:#f5f5fb;background:#11121b;font:17px/1.5 system-ui;max-width:920px;margin:4vh auto;padding:0 24px}
 small{color:#8debc9;letter-spacing:.12em}h1{font-size:36px;margin:.25em 0}
 button{background:#beff76;color:#15161a;border:0;padding:14px 21px;border-radius:14px;font:bold 16px system-ui;cursor:pointer}
 button:disabled{opacity:.45}#stop{background:#ffacaa}canvas{width:100%;max-height:46vh;object-fit:contain;border-radius:12px}
 p{color:#c7cbd9}video{width:1px;height:1px;position:absolute;opacity:0}
+#connection{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+#connection canvas{flex:2 1 340px;min-width:0;border-radius:14px}
+#pair{flex:1 1 255px;max-width:min(350px,52vh);margin:auto;text-align:center;background:#212332;padding:18px;border-radius:20px}
+#pair img{display:block;width:100%;image-rendering:pixelated;border-radius:10px;margin:12px auto}
+#pair span{color:#c7cbd9;font-size:15px}
+#info{min-height:1.5em}
 </style>
 <small>HANDPANEL / WI-FI</small><h1>Экран ноутбука</h1>
 <p>Выбери экран или окно приложения. Закрой личные уведомления. Если выбрать эту вкладку, картинка будет повторяться.</p>
 <button id="start">Выбрать экран</button> <button id="stop" hidden>Остановить показ</button>
 <p id="info">Только просмотр. Вкладка передаёт изображение локальному скрипту.</p>
-<video muted playsinline></video><canvas hidden></canvas>
+<video muted playsinline></video>
+<div id="connection"><canvas hidden></canvas>
+<section id="pair" hidden><b>Подключить iPhone</b>
+<img id="code" alt="QR-код для подключения HandPanel">
+<span>Открой «Экран ПК» и наведи камеру на код. Не показывай его другим.</span></section></div>
 <script>
 const el=id=>document.getElementById(id), start=el('start'), stop=el('stop'), info=el('info');
 const video=document.querySelector('video'), canvas=document.querySelector('canvas');
 const ctx=canvas.getContext('2d',{alpha:false});
 const key=location.hash.slice(1);
+const pair=el('pair'),code=el('code');
+let qrURL=null,paired=false;
+function hideQR(){
+  pair.hidden=true;code.removeAttribute('src');
+  if(qrURL)URL.revokeObjectURL(qrURL);
+  qrURL=null;
+}
 let stream, ended=false, active=false, reader, last=0;
 function finish(message){
   if(ended)return;
-  ended=true;
+  ended=true;hideQR();
   if(reader)reader.cancel().catch(()=>{});
   if(stream)stream.getTracks().forEach(t=>t.stop());
   video.srcObject=null;canvas.hidden=true;stop.hidden=true;
@@ -64,9 +85,17 @@ async function publish(source,w,h){
     const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.79));
     if(ended)return;
     if(!jpeg)throw Error();
-    const response=await fetch('/frame/'+key,{method:'POST',body:jpeg,cache:'no-store'});
+    const response=await fetch('/frame/'+key,{method:'POST',body:jpeg,cache:'no-store',headers:{'X-Request-QR':qrURL||paired?'0':'1'}});
     if(!response.ok)throw Error();
-    info.textContent='Проверь превью. Если картинка видна, сканируй QR в терминале. Оставь эту вкладку открытой.';
+    if(ended)return;
+    if(response.headers.get('X-Connected')==='1'){
+      if(!paired){paired=true;hideQR();info.textContent='iPhone подключён · Оставь вкладку открытой.'}
+    }else if(response.status===200 && !qrURL){
+      const png=await response.blob();
+      if(ended)return;
+      qrURL=URL.createObjectURL(png);code.src=qrURL;pair.hidden=false;
+      info.textContent='Проверь превью и отсканируй QR-код рядом с ним.';
+    }
   } catch(e){finish('Нет связи со скриптом. Запусти его заново.')}
   finally{active=false}
 }
@@ -96,7 +125,7 @@ start.onclick=async()=>{
     const track=stream.getVideoTracks()[0];
     track.onmute=()=>finish("Показ приостановлен системой. Запусти команду заново.");
     track.onended=()=>finish('Показ завершён.');
-    start.hidden=true;stop.hidden=false;
+    start.hidden=true;stop.hidden=false;document.body.classList.add('sharing');
     info.textContent='Жду первый кадр…';
     // PipeWire may send no new buffers while a screen is completely still.
     const heartbeat=setInterval(()=>{
@@ -117,6 +146,8 @@ class BrowserScreen:
     """A consented browser share on loopback. Never serve frames over HTTP."""
     def __init__(self):
         self.token = secrets.token_urlsafe(32)
+        self.pair_png = None
+        self.connected = False
         self.ready = threading.Event()
         self.stopped = threading.Event()
         self.lock = threading.Lock()
@@ -143,7 +174,7 @@ class BrowserScreen:
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Security-Policy",
                                  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+                                 "connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'")
                 self.end_headers()
                 self.wfile.write(page)
 
@@ -171,13 +202,35 @@ class BrowserScreen:
                 else:
                     self.send_error(403)
                     return
-                self.send_response(204)
+                with source.lock:
+                    png = source.pair_png if self.headers.get("X-Request-QR") == "1" else None
+                    connected = source.connected
+                self.send_response(200 if png else 204)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Connected", "1" if connected else "0")
+                if png:
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(png)))
                 self.end_headers()
+                if png:
+                    self.wfile.write(png)
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.host = "127.0.0.1:" + str(self.http.server_port)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         return self
+
+    def show_code(self, qr):
+        output = io.BytesIO()
+        qr.make_image().save(output, format="PNG")
+        with self.lock:
+            if not self.stopped.is_set() and not self.connected:
+                self.pair_png = output.getvalue()
+
+    def paired(self):
+        with self.lock:
+            self.pair_png = None
+            self.connected = True
 
     def launch(self):
         url = "http://" + self.host + "/#" + self.token
@@ -212,6 +265,7 @@ class BrowserScreen:
     def stop(self):
         with self.lock:
             self.stopped.set()
+            self.pair_png = None
             self.latest = None
             self.ready.set()
 
@@ -317,6 +371,8 @@ def stream(client, aes, screen, mouse):
         coords = aes.decrypt(request[:12], request[12:], challenge)
         x, y = struct.unpack("!ff", coords)
         if not paired:
+            if isinstance(screen, BrowserScreen):
+                screen.paired()
             print("Подключено. Трансляция активна. Ctrl+C для остановки.")
             paired = True
         if mouse and not screen.black and 0 <= x <= 1 and 0 <= y <= 1:
@@ -373,11 +429,15 @@ def main():
         server.listen(1)
         while True:
             key = secrets.token_bytes(32)
-            qr = qrcode.QRCode(border=3, error_correction=qrcode.constants.ERROR_CORRECT_L)
+            qr = qrcode.QRCode(border=4 if browser else 3, error_correction=qrcode.constants.ERROR_CORRECT_L)
             qr.add_data(f"hpdesk1|{args.ip}|{server.getsockname()[1]}|{key.hex()}")
             print("Один экран ·", "КЛИКИ РАЗРЕШЕНЫ" if mouse else "Только просмотр")
-            print("Не показывай QR другим. После подключения сверни терминал.")
-            qr.print_ascii(invert=True)
+            if browser:
+                capture.show_code(qr)
+                print("Отсканируй QR-код рядом с превью в браузере.", flush=True)
+            else:
+                print("Не показывай QR другим. После подключения сверни терминал.")
+                qr.print_ascii(invert=True)
             while True:
                 if browser and capture.stopped.is_set():
                     return
