@@ -38,8 +38,11 @@ extension StudioSession {
         case "workshop": workAction(control)
         case "desktop":
             leaveDriving();handGame.clear();workspace.activate(control)
-            if let camera=arView.pointOfView { desk.place(camera.simdWorldTransform) }
-            desk.start();showGamePalette(reposition:true)
+            if !desk.linked {
+                if let camera=arView.pointOfView { desk.place(camera.simdWorldTransform) }
+                desk.start()
+            }
+            showGamePalette(reposition:true)
         case "previewPC":
             desk.togglePreview()
             if desk.preview { menuHidden=true;panel?.isHidden=true }
@@ -49,7 +52,7 @@ extension StudioSession {
         case "smallerPC","largerPC":
             let factor:CGFloat=control=="smallerPC" ? 1/1.2 : 1.2
             let width=min(2.4,max(0.3,desk.plane.width*factor))
-            desk.plane.height*=width/desk.plane.width;desk.plane.width=width
+            desk.resize(width)
         case "controlPC": desk.toggle()
         case "mask": workspace.liveMask.toggle();refreshOcclusion()
         case "youtube", "spotify":

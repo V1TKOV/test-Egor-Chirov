@@ -111,6 +111,8 @@ extension StudioSession {
         }
         if let hit=combinedWindowHit(at:point),let id=hit.1,id.hasPrefix("quick") { activate(id) }
         else if let hit=combinedWindowHit(at:point),let id=hit.1,id.hasPrefix("media:") { activate(id) }
+        else if workspace.page=="desktop",combinedWindowHit(at:point)==nil,
+                let (o,d)=ray(at:point),let hit=desk.hit(o,d) { desk.click(hit.1) }
         else if workspace.page=="workshop",!workshop.shelf,let a=workshop.assembly,
                 panelHit(at:point)==nil,let (o,d)=ray(at:point),let hit=a.hit(o,d) {
             a.select(hit.0);workshop.sync(workspace)

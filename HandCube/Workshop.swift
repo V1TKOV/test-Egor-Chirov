@@ -117,6 +117,7 @@ extension StudioSession {
 
     func toolHands(_ hands:[HandPose],time:TimeInterval) {
         let w=workshop
+        defer { if w.owner==nil { desk.handles.end() } }
         lastHandTime=CACurrentMediaTime();beam.isHidden=true;dot.isHidden=true
         guard normalTracking,!wasRevealed,!cleanFrame,quickMenu==nil else { w.release();return }
         if workspace.page=="workshop" {
@@ -146,8 +147,10 @@ extension StudioSession {
             dot.geometry?.firstMaterial?.diffuse.contents=Orbit.mint
         }
         if workspace.page=="desktop" {
-            if let hit=desk.hit(o,d) {
-                cursor(hit.0)
+            if let point=desk.handles.update(desk,origin:o,ray:d,begin:begin) {
+                cursor(point-d*0.006)
+            } else if !desk.handles.active,let hit=desk.hit(o,d) {
+                cursor(hit.0-d*0.006)
                 if begin { desk.click(hit.1) }
             }
             if begin { w.owner=h.identity }

@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 import SceneKit
 import Metal
+import simd
 @testable import HandCube
 
 final class DeskFrameTests:XCTestCase {
@@ -50,5 +51,34 @@ final class DeskFrameTests:XCTestCase {
             XCTAssertGreaterThan(pixel[n==0 ? 0 : 2],100,"Frame \(n) RGBA \(pixel)")
             XCTAssertLessThan(pixel[n==0 ? 2 : 0],80)
         }
+    }
+    func testRepositionResizeAndMenuRoundTrip() throws {
+        let desk=Desk()
+        desk.display(try frame(.blue))
+        desk.place(matrix_identity_float4x4)
+        let node=desk.screen
+        func aim(_ local:SIMD3<Float>,_ begin:Bool) {
+            let world=node.simdConvertPosition(local,to:nil)
+            XCTAssertNotNil(desk.handles.update(desk,origin:.zero,ray:simd_normalize(world),begin:begin))
+        }
+        let origin=node.simdPosition
+        aim(desk.handles.bar.simdPosition,true)
+        aim(desk.handles.bar.simdPosition+[0.2,0.1,0],false)
+        XCTAssertGreaterThan(simd_distance(node.simdPosition,origin),0.1)
+        desk.handles.end()
+        let top=node.simdConvertPosition([-0.45,0.225,0],to:nil)
+        aim(desk.handles.corner.simdPosition,true)
+        aim(desk.handles.corner.simdPosition+[0.18,-0.09,0],false)
+        XCTAssertGreaterThan(desk.plane.width,1)
+        let anchored=node.simdConvertPosition([-Float(desk.plane.width)/2,Float(desk.plane.height)/2,0],to:nil)
+        XCTAssertLessThan(simd_distance(anchored,top),0.001)
+        let moved=node.simdPosition
+        desk.focus(false)
+        XCTAssertFalse(desk.handles.active)
+        XCTAssertFalse(node.isHidden)
+        XCTAssertTrue(desk.handles.bar.isHidden)
+        desk.focus(true)
+        XCTAssertEqual(node.simdPosition,moved)
+        XCTAssertFalse(desk.handles.bar.isHidden)
     }
 }

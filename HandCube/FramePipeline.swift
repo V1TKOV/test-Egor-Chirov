@@ -25,7 +25,7 @@ extension StudioSession {
             panel?.isHidden = cleanFrame || !normalTracking || menuHidden
             notice.isHidden=cleanFrame || menuHidden || anchor != nil
 
-            if workspace.page=="desktop" { desk.tick(frame) }
+            if desk.linked { desk.tick(frame) }
             liveMask.update(frame,root:arView.scene.rootNode,enabled:workspace.liveMask && !systemOcclusion && normalTracking && !nightVision && landscape==nil)
             game.room.poseReliable=normalTracking
             if normalTracking { game.room.process(time:CACurrentMediaTime()) }
@@ -126,7 +126,7 @@ extension StudioSession {
             let fit=AVMakeRect(aspectRatio:image.size,insideRect:eyeImages[i].bounds)
             if desk.preview {
                 let v=desk.previews[i]
-                v.isHidden = !normalTracking || quickMenu != nil || !menuHidden || wasRevealed
+                v.isHidden = workspace.page != "desktop" || !normalTracking || quickMenu != nil || !menuHidden || wasRevealed
                 v.frame=fit.insetBy(dx:fit.width*0.05,dy:fit.height*0.05)
             }
             let photo=eyeImages[i].convert(fit,to:eyeContainers[i])

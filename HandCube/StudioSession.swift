@@ -261,7 +261,7 @@ final class StudioSession: UIViewController, ARSCNViewDelegate, ARSessionDelegat
             if previous=="defense",next != previous { self.defense.stop() }
             if previous != next {
                 self.workshop.release()
-                if previous=="desktop" { self.desk.stop() }
+                if previous=="desktop" || next=="desktop" { self.desk.focus(next=="desktop") }
                 if previous=="workshop" { self.workshop.job=UUID();self.workshop.loading=false;self.workshop.cancelPlacement() }
                 self.workshop.assembly?.root.isHidden=next != "workshop"
                 self.handGame.clear()

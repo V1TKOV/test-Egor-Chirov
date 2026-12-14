@@ -9,6 +9,23 @@ import UIKit
 final class Desk {
     private let device=MTLCreateSystemDefaultDevice()
     let screen=SCNNode()
+    let handles=DeskHandles()
+    var linked:Bool { connection != nil || scanning }
+    private var focused=true
+    private var clickTime:TimeInterval=0
+    private var lastPicture:TimeInterval=0
+    private var decoding=false
+    func focus(_ value:Bool) {
+        focused=value;nextClick=nil;handles.end()
+        if !value { scanning=false }
+        handles.layout(plane,visible:value && !preview)
+        for view in previews { view.isHidden=true }
+    }
+    func resize(_ requested:CGFloat) {
+        let width=max(0.30,min(2.40,requested))
+        plane.height*=width/plane.width;plane.width=width
+        handles.layout(plane,visible:focused && !preview)
+    }
     let plane=SCNPlane(width:0.9,height:0.51)
     let previews=[UIImageView(),UIImageView()]
     private(set) var preview=false
@@ -35,9 +52,12 @@ final class Desk {
             v.isHidden=true;v.contentMode = .scaleAspectFit;v.isUserInteractionEnabled=false
         }
         plane.materials=[m];screen.geometry=plane;screen.isHidden=true
+        screen.addChildNode(handles.bar);screen.addChildNode(handles.corner)
+        handles.layout(plane,visible:true)
     }
     deinit { connection?.cancel() }
     func stop() {
+        handles.end();decoding=false;lastPicture=0
         revision=UUID();scanning=false;control=false;canClick=false;nextClick=nil
         connection?.cancel();connection=nil;key=nil
         screen.isHidden=true;plane.firstMaterial?.diffuse.contents=nil
@@ -45,7 +65,7 @@ final class Desk {
         for v in previews { v.image=nil;v.isHidden=true }
     }
     func start() {
-        stop();scanning=true;message="Наведи камеру на QR-код HandPanel на ПК"
+        stop();focus(true);scanning=true;message="Наведи камеру на QR-код HandPanel на ПК"
     }
     func place(_ camera:simd_float4x4) {
         var m=camera;m.columns.3=camera*SIMD4<Float>(0,0,-1.25,1);screen.simdWorldTransform=m
@@ -65,7 +85,12 @@ final class Desk {
         guard uv.x>=0,uv.x<=1,uv.y>=0,uv.y<=1 else { return nil }
         return (screen.simdConvertPosition(local,to:nil),uv)
     }
-    func click(_ uv:SIMD2<Float>) { if control { nextClick=uv } }
+    func click(_ uv:SIMD2<Float>) {
+        guard focused,control,!preview,!noPicture,!handles.active,
+              CACurrentMediaTime()-lastPicture<0.6 else { return }
+        nextClick=uv;clickTime=CACurrentMediaTime()
+    }
+    func cancelInput() { handles.end();nextClick=nil }
     func tick(_ frame:ARFrame) {
         if connection != nil,CACurrentMediaTime()>deadline { fail();return }
         guard scanning,!busy,frame.timestamp-lastScan>0.45 else { return }
@@ -93,7 +118,8 @@ final class Desk {
             bytes.append(b)
         }
         scanning=false;key=SymmetricKey(data:bytes)
-        let config=NWParameters.tcp;config.requiredInterfaceType = .wifi
+        let tcp=NWProtocolTCP.Options();tcp.noDelay=true
+        let config=NWParameters(tls:nil,tcp:tcp);config.requiredInterfaceType = .wifi
         let c=NWConnection(host:.ipv4(address),port:NWEndpoint.Port(rawValue:port)!,using:config)
         connection=c;deadline=CACurrentMediaTime()+18;message="Подключение по Wi-Fi…"
         c.stateUpdateHandler={ [weak self,weak c] state in
@@ -117,7 +143,7 @@ final class Desk {
     }
     func togglePreview() {
         guard latest != nil else { return }
-        preview.toggle()
+        preview.toggle();handles.end();handles.layout(plane,visible:focused && !preview)
         control=false;nextClick=nil
         screen.isHidden=preview
         for v in previews { v.isHidden = !preview;v.image=preview ? latest : nil }
@@ -138,11 +164,11 @@ final class Desk {
         canClick=frame.allowsClicks
         if noPicture || !canClick { control=false;nextClick=nil }
         let image=UIImage(cgImage:frame.pixels,scale:1,orientation:.up)
-        latest=image
+        latest=image;lastPicture=CACurrentMediaTime()
         SCNTransaction.begin()
         SCNTransaction.disableActions=true
         let height=plane.width*image.size.height/image.size.width
-        if abs(plane.height-height)>0.00001 { plane.height=height }
+        if abs(plane.height-height)>0.00001 { plane.height=height;handles.layout(plane,visible:focused && !preview) }
         if let device,let texture=frame.texture(on:device) {
             plane.firstMaterial?.diffuse.contents=texture
         } else {
@@ -156,6 +182,7 @@ final class Desk {
     private func request() {
         receive(16) { desk,challenge in
             guard let key=desk.key,let c=desk.connection else { return }
+            if !desk.focused || CACurrentMediaTime()-desk.clickTime>0.35 { desk.nextClick=nil }
             let xy=desk.nextClick ?? SIMD2<Float>(repeating:-1);desk.nextClick=nil
             let raw=[xy.x.bitPattern.bigEndian,xy.y.bitPattern.bigEndian].withUnsafeBytes{Data($0)}
             guard let packet=try? AES.GCM.seal(raw,using:key,authenticating:challenge).combined else { desk.fail();return }
@@ -164,6 +191,11 @@ final class Desk {
                 let length=header.reduce(0){$0*256+Int($1)}
                 guard length>29,length<=3000000 else { desk.fail();return }
                 desk.receive(length) { desk,body in
+                    // Overlap one transfer with the JPEG decoder. Drop superseded frames
+                    // instead of letting old images wait behind a slow GPU upload.
+                    desk.request()
+                    guard !desk.decoding else { return }
+                    desk.decoding=true
                     let token=desk.revision
                     let aad=challenge+packet.prefix(12)
                     desk.decoder.async { [weak desk] in
@@ -177,9 +209,8 @@ final class Desk {
                             guard let frame else {
                                 desk.stop();desk.message="Ошибка расшифровки или чтения JPEG";return
                             }
-                            desk.deadline=CACurrentMediaTime()+5
+                            desk.decoding=false;desk.deadline=CACurrentMediaTime()+15
                             desk.display(frame)
-                            desk.request()
                         }
                     }
                 }
