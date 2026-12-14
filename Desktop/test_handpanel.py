@@ -5,6 +5,7 @@ import socket
 import struct
 import threading
 import unittest
+import http.client
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -35,6 +36,50 @@ class ScreenTests(unittest.TestCase):
             for _ in range(6):
                 other.read()
             grab.assert_called_once()
+
+    def test_browser_capture_and_pairing(self):
+        with hp.BrowserScreen() as source:
+            conn = http.client.HTTPConnection(source.host, timeout=3)
+            def post(path, data, origin):
+                conn.request("POST", path, data, {"Origin": origin})
+                response = conn.getresponse()
+                response.read()
+                return response.status
+            url = "/frame/" + source.token
+            origin = "http://" + source.host
+            buf = io.BytesIO()
+            hp.pattern(1).save(buf, "JPEG")
+            jpeg = buf.getvalue()
+            self.assertEqual(post(url, jpeg, "https://example.org"), 403)
+            self.assertEqual(post("/frame/wrong", jpeg, origin), 403)
+            self.assertEqual(post(url, b"not a jpeg", origin), 400)
+            self.assertFalse(source.ready.is_set())
+            self.assertEqual(post(url, jpeg, origin), 204)
+            server, client = socket.socketpair()
+            client.settimeout(3)
+            aes = hp.AESGCM(secrets.token_bytes(32))
+            def run():
+                with server:
+                    try:
+                        hp.stream(server, aes, source, None)
+                    except (OSError, EOFError):
+                        pass
+            thread = threading.Thread(target=run)
+            thread.start()
+            with client:
+                challenge = hp.read_exact(client, 16)
+                nonce = secrets.token_bytes(12)
+                client.sendall(nonce + aes.encrypt(nonce, struct.pack("!ff", -1, -1), challenge))
+                received = hp.read_exact(client, int.from_bytes(hp.read_exact(client, 4), "big"))
+                data = aes.decrypt(received[:12], received[12:], challenge + nonce)
+                self.assertEqual(data, bytes([0]) + jpeg)
+                self.assertEqual(post("/stop/" + source.token, b"", origin), 204)
+                self.assertIsNone(source.latest)
+                with self.assertRaises(EOFError):
+                    source.read_jpeg()
+            conn.close()
+            thread.join(4)
+            self.assertFalse(thread.is_alive())
 
     def test_encrypted_frames_change(self):
         server, client = socket.socketpair()

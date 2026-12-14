@@ -7,6 +7,10 @@ import socket
 import struct
 import time
 import sys
+import os
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import nullcontext
 
 import mss
@@ -14,6 +18,208 @@ import qrcode
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from PIL import Image, ImageDraw, ImageGrab
+
+
+BROWSER_PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HandPanel · Экран ПК</title>
+<style>
+body{color:#f5f5fb;background:#11121b;font:17px/1.5 system-ui;max-width:720px;margin:7vh auto;padding:0 24px}
+small{color:#8debc9;letter-spacing:.12em}h1{font-size:36px;margin:.25em 0}
+button{background:#beff76;color:#15161a;border:0;padding:14px 21px;border-radius:14px;font:bold 16px system-ui;cursor:pointer}
+button:disabled{opacity:.45}#stop{background:#ffacaa}canvas{width:100%;max-height:46vh;object-fit:contain;border-radius:12px}
+p{color:#c7cbd9}video{width:1px;height:1px;position:absolute;opacity:0}
+</style>
+<small>HANDPANEL / WI-FI</small><h1>Экран ноутбука</h1>
+<p>Выбери экран или окно приложения. Закрой личные уведомления. Если выбрать эту вкладку, картинка будет повторяться.</p>
+<button id="start">Выбрать экран</button> <button id="stop" hidden>Остановить показ</button>
+<p id="info">Только просмотр. Вкладка передаёт изображение локальному скрипту.</p>
+<video muted playsinline></video><canvas hidden></canvas>
+<script>
+const el=id=>document.getElementById(id), start=el('start'), stop=el('stop'), info=el('info');
+const video=document.querySelector('video'), canvas=document.querySelector('canvas');
+const ctx=canvas.getContext('2d',{alpha:false});
+const key=location.hash.slice(1);
+let stream, ended=false, active=false, reader, last=0;
+function finish(message){
+  if(ended)return;
+  ended=true;
+  if(reader)reader.cancel().catch(()=>{});
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  video.srcObject=null;canvas.hidden=true;stop.hidden=true;
+  info.textContent=message;
+  navigator.sendBeacon('/stop/'+key,'');
+}
+stop.onclick=()=>finish('Показ остановлен. Для нового сеанса запусти скрипт заново.');
+window.addEventListener('pagehide',()=>{if(stream)finish('Показ остановлен')});
+async function publish(source,w,h){
+  if(ended||active||!w||!h||performance.now()-last<75)return;
+  active=true;last=performance.now();
+  try {
+    const s=Math.min(1,1440/w,900/h);
+    const width=Math.max(1,Math.round(w*s)),height=Math.max(1,Math.round(h*s));
+    if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+    ctx.drawImage(source,0,0,width,height);
+    canvas.hidden=false;
+    const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.79));
+    if(ended)return;
+    if(!jpeg)throw Error();
+    const response=await fetch('/frame/'+key,{method:'POST',body:jpeg,cache:'no-store'});
+    if(!response.ok)throw Error();
+    info.textContent='Проверь превью. Если картинка видна, сканируй QR в терминале. Оставь эту вкладку открытой.';
+  } catch(e){finish('Нет связи со скриптом. Запусти его заново.')}
+  finally{active=false}
+}
+async function pump(track){
+  if(typeof MediaStreamTrackProcessor!=='undefined'){
+    try{
+      reader=new MediaStreamTrackProcessor({track}).readable.getReader();
+      while(!ended){
+        const {done,value}=await reader.read();
+        if(done)break;
+        try{await publish(value,value.displayWidth,value.displayHeight)}finally{value.close()}
+      }
+      return;
+    }catch(e){if(ended)return}
+  }
+  video.srcObject=stream;
+  await video.play();
+  while(!ended){
+    await publish(video,video.videoWidth,video.videoHeight);
+    await new Promise(resolve=>setTimeout(resolve,80));
+  }
+}
+start.onclick=async()=>{
+  start.disabled=true;
+  try{
+    stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:15,max:20}},audio:false});
+    const track=stream.getVideoTracks()[0];
+    track.onmute=()=>finish("Показ приостановлен системой. Запусти команду заново.");
+    track.onended=()=>finish('Показ завершён.');
+    start.hidden=true;stop.hidden=false;
+    info.textContent='Жду первый кадр…';
+    // PipeWire may send no new buffers while a screen is completely still.
+    const heartbeat=setInterval(()=>{
+      if(!ended&&!track.muted&&track.readyState==='live'&&!canvas.hidden&&performance.now()-last>1100)
+        publish(canvas,canvas.width,canvas.height);
+    },1300);
+    try{await pump(track)}finally{clearInterval(heartbeat)}
+    if(!ended)finish('Показ завершён.');
+  }catch(e){
+    if(stream)finish('Не удалось прочитать кадры. Попробуй другой браузер.');
+    else{start.disabled=false;info.textContent='Показ не начался. Разреши доступ к экрану в Chrome, Chromium или Firefox. '+e.name}
+  }
+};
+</script></html>"""
+
+
+class BrowserScreen:
+    """A consented browser share on loopback. Never serve frames over HTTP."""
+    def __init__(self):
+        self.token = secrets.token_urlsafe(32)
+        self.ready = threading.Event()
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.latest = None
+        self.black = 0
+        self.last = 0.0
+
+    def __enter__(self):
+        source = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass  # Do not log the session token.
+
+            def do_GET(self):
+                if self.headers.get("Host") != source.host or self.path != "/":
+                    self.send_error(404)
+                    return
+                page = BROWSER_PAGE.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy",
+                                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+                self.end_headers()
+                self.wfile.write(page)
+
+            def do_POST(self):
+                if (self.headers.get("Host") != source.host or
+                        self.headers.get("Origin") != "http://" + source.host or
+                        source.stopped.is_set()):
+                    self.send_error(403)
+                    return
+                if secrets.compare_digest(self.path, "/stop/" + source.token):
+                    source.stop()
+                elif secrets.compare_digest(self.path, "/frame/" + source.token):
+                    try:
+                        size = int(self.headers.get("Content-Length", "0"))
+                        if not 0 < size <= 2_900_000:
+                            raise ValueError
+                        self.connection.settimeout(3)
+                        jpeg = self.rfile.read(size)
+                        if len(jpeg) != size:
+                            raise ValueError
+                        source.submit(jpeg)
+                    except (ValueError, OSError, Image.DecompressionBombError):
+                        self.send_error(400)
+                        return
+                else:
+                    self.send_error(403)
+                    return
+                self.send_response(204)
+                self.end_headers()
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.host = "127.0.0.1:" + str(self.http.server_port)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        return self
+
+    def launch(self):
+        url = "http://" + self.host + "/#" + self.token
+        print("Выбери экран в браузере. Если вкладка не открылась, открой на этом ноутбуке:", url, flush=True)
+        webbrowser.open(url, new=2)
+        self.ready.wait()
+        if self.stopped.is_set():
+            raise SystemExit("Показ завершён.")
+
+    def submit(self, jpeg):
+        with Image.open(io.BytesIO(jpeg), formats=["JPEG"]) as image:
+            if image.width > 1440 or image.height > 900:
+                raise ValueError
+            image.draft("RGB", (160, 90))
+            dark = max(hi for _, hi in image.convert("RGB").getextrema()) <= 5
+        with self.lock:
+            if self.stopped.is_set():
+                return
+            self.black = self.black + 1 if dark else 0
+            if self.black == 4:
+                print("В браузере чёрный кадр. Проверь превью и выбранный экран.", flush=True)
+            self.latest = jpeg
+            self.last = time.monotonic()
+            self.ready.set()
+
+    def read_jpeg(self):
+        with self.lock:
+            if self.stopped.is_set() or self.latest is None or time.monotonic()-self.last > 6:
+                raise EOFError
+            return self.latest
+
+    def stop(self):
+        with self.lock:
+            self.stopped.set()
+            self.latest = None
+            self.ready.set()
+
+    def __exit__(self, *args):
+        self.stop()
+        self.http.shutdown()
+        self.http.server_close()
+
 
 
 def read_exact(client, size):
@@ -95,6 +301,11 @@ class Screen:
                   "Pillow" if self.use_pillow else "MSS", flush=True)
         return image
 
+    def read_jpeg(self):
+        buf = io.BytesIO()
+        self.read().save(buf, "JPEG", quality=76)
+        return buf.getvalue()
+
 
 def stream(client, aes, screen, mouse):
     client.settimeout(4)
@@ -111,11 +322,9 @@ def stream(client, aes, screen, mouse):
         if mouse and not screen.black and 0 <= x <= 1 and 0 <= y <= 1:
             width, height = mouse.size()
             mouse.click(round(x * (width - 1)), round(y * (height - 1)))
-        image = screen.read()
-        buf = io.BytesIO()
-        image.save(buf, "JPEG", quality=76)
+        jpeg = screen.read_jpeg()
         nonce = secrets.token_bytes(12)
-        payload = bytes([int(mouse is not None)]) + buf.getvalue()
+        payload = bytes([int(mouse is not None)]) + jpeg
         packet = nonce + aes.encrypt(nonce, payload, challenge + request[:12])
         client.sendall(struct.pack("!I", len(packet)) + packet)
         time.sleep(0.075)
@@ -127,14 +336,28 @@ def main():
     parser.add_argument("--control", action="store_true", help="also allow left clicks")
     parser.add_argument("--monitor", type=int, help="monitor number, starting at 1")
     parser.add_argument("--test", action="store_true", help="send animated colours without screen capture")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--browser", action="store_true", help="share a screen via a local browser tab (Wayland)")
+    mode.add_argument("--mss", action="store_true", help="native screen capture (X11)")
     args = parser.parse_args()
+    wayland = sys.platform.startswith("linux") and (
+        os.getenv("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.getenv("WAYLAND_DISPLAY")))
+    browser = args.browser or (wayland and not args.mss and not args.test)
+    if browser and (args.test or args.control or args.monitor is not None):
+        parser.error("В режиме браузера выбери экран в системном окне. Доступен только просмотр.")
+
     if args.test and (args.control or args.monitor is not None):
         parser.error("--test cannot be combined with --control or --monitor")
     if not any(args.ip in ipaddress.ip_network(net) for net in
                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
         parser.error("Use the private IPv4 address of your Wi-Fi network")
-    with socket.socket() as server, (nullcontext() if args.test else mss.mss()) as capture:
-        if args.test:
+    source = BrowserScreen() if browser else (nullcontext() if args.test else mss.mss())
+    with socket.socket() as server, source as capture:
+        server.bind((str(args.ip), 0))
+        if browser:
+            capture.launch()
+            server.settimeout(0.5)
+        elif args.test:
             print("Тестовые полосы. Захват экрана отключён.")
             monitor, primary = None, False
         else:
@@ -147,7 +370,6 @@ def main():
             if not primary:
                 parser.error("Клики доступны только на основном мониторе")
             import pyautogui as mouse
-        server.bind((str(args.ip), 0))
         server.listen(1)
         while True:
             key = secrets.token_bytes(32)
@@ -156,13 +378,24 @@ def main():
             print("Один экран ·", "КЛИКИ РАЗРЕШЕНЫ" if mouse else "Только просмотр")
             print("Не показывай QR другим. После подключения сверни терминал.")
             qr.print_ascii(invert=True)
-            client, _ = server.accept()
+            while True:
+                if browser and capture.stopped.is_set():
+                    return
+                try:
+                    client, _ = server.accept()
+                    break
+                except socket.timeout:
+                    continue
             with client:
                 try:
-                    stream(client, AESGCM(key), Screen(capture, monitor, primary), mouse)
+                    screen = capture if browser else Screen(capture, monitor, primary)
+                    stream(client, AESGCM(key), screen, mouse)
                 except mss.exception.ScreenShotError as exc:
                     print("Не удалось получить кадр:", exc)
                 except (EOFError, OSError, InvalidTag):
+                    if browser:
+                        print("Соединение закрыто. Для нового сеанса запусти команду ещё раз.")
+                        return
                     print("Отключено. Для нового сеанса отсканируй новый код.")
 
 
